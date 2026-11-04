@@ -1,13 +1,21 @@
 # TILLA MCP server
 
-**Let your AI agent pull TILLA's market data directly.**
+**Aligned market data for quants and AI: crypto, stocks, FX and macro on one clock - straight into your AI agent.**
+
+| 3,854 | 280,675 | 45 · 33 · 44 · 23 | 1-minute to quarterly |
+|---|---|---|---|
+| raw datapoints | indicators, no look-ahead | crypto · US stocks/ETFs · FX · spot ETFs | hourly history from 2017 |
 
 [TILLA](https://tillacrypto.com) serves crypto spot and derivatives, US stocks and ETFs, FX, rates, macro,
-fund-by-fund Bitcoin and Ether spot ETF flows and blocks and mempool data from our own Bitcoin node - every value on
-one UTC clock - plus 293,743 indicators computed bar by bar with no look-ahead.
+every Bitcoin and Ether spot ETF fund by fund, and blocks, mempool and fees from our own Bitcoin node - every value
+on one UTC clock.
 
-This is the official [Model Context Protocol](https://modelcontextprotocol.io) server. Add it to any MCP
-client and your agent can query TILLA on its own.
+This is the official [Model Context Protocol](https://modelcontextprotocol.io) server: 14 read-only tools for
+Claude, Cursor or any MCP client. **Free key, no card** - or no install at all with the hosted server
+`https://mcp.tillacrypto.com/mcp`.
+
+- Site: https://tillacrypto.com · Docs: https://tillacrypto.com/docs · Plans and free samples: https://tillacrypto.com/pricing
+- Ask your agent things like *"BTC price against spot ETF flows this month"* or *"NVDA and BTC on one hourly chart"*.
 
 ## Connect in 30 seconds
 

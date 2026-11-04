@@ -2,7 +2,7 @@
   "info": {
     "name": "TILLA - market data on one clock",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "# TILLA - market data on one clock\n\nCrypto, US stocks, FX, rates, macro, every BTC/ETH spot ETF fund and our own Bitcoin node on one UTC clock, 1-minute to quarterly, with 293,743 indicators computed with no look-ahead.\n\n## Start in 30 seconds\n1. Get a free key (no card): https://tillacrypto.com - or run **1. Start here > Get a free key**.\n2. Open this collection's **Variables** tab and paste your key into `apiKey`.\n3. Run **Is the API live?**, then anything in **2. Market data**.\n\n`tier` is your plan (free, builder, pro, max). Paid plans add more markets, history and clocks: https://tillacrypto.com/pricing\n\nDocs: https://tillacrypto.com/docs \u00b7 AI agents (MCP): https://tillacrypto.com/mcp \u00b7 Support: support@tillacrypto.com"
+    "description": "# TILLA - market data on one clock\n\nCrypto, US stocks, FX, rates, macro, every BTC/ETH spot ETF fund and our own Bitcoin node on one UTC clock, 1-minute to quarterly, with 280,675 indicators computed with no look-ahead.\n\n## Start in 30 seconds\n1. Get a free key (no card): https://tillacrypto.com - or run **1. Start here > Get a free key**.\n2. Open this collection's **Variables** tab and paste your key into `apiKey`.\n3. Run **Is the API live?**, then anything in **2. Market data**.\n\n`tier` is your plan (free, builder, pro, max). Paid plans add more markets, history and clocks: https://tillacrypto.com/pricing\n\nDocs: https://tillacrypto.com/docs \u00b7 AI agents (MCP): https://tillacrypto.com/mcp \u00b7 Support: support@tillacrypto.com"
   },
   "auth": {
     "type": "apikey",

@@ -1,7 +1,7 @@
 # TILLA starter package
 
 Every market - crypto, US stocks and ETFs, FX, indices, commodities, rates and macro - on one 1-minute clock,
-plus our own Bitcoin node and 293,743 pre-built derived series. This package gets you from a key to live data in
+plus our own Bitcoin node and 280,675 pre-built derived series. This package gets you from a key to live data in
 under five minutes.
 
 **What's inside**

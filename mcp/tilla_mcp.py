@@ -36,6 +36,8 @@ from __future__ import annotations
 
 import json
 import os
+import sys
+import time
 
 import httpx
 
@@ -130,13 +132,21 @@ def _safe_json(r: httpx.Response) -> dict:
 
 def _get(path: str, auth: bool, params: dict | None = None) -> dict:
     """GET {API_BASE}{path}. Parsed JSON, or a structured {error,...} an agent can act on."""
+    t0 = time.perf_counter()
     try:
         with httpx.Client(timeout=TIMEOUT) as c:
             r = c.get(API_BASE + path, headers=_headers(auth),
                       params={k: v for k, v in (params or {}).items() if v is not None})
     except Exception as e:  # noqa: BLE001  network / DNS / TLS
+        if HOSTED:
+            print("[call] %s unreachable %.2fs" % (path, time.perf_counter() - t0), file=sys.stderr, flush=True)
         return {"error": "unreachable",
                 "message": "Could not reach the TILLA API at %s (%s)." % (API_BASE, type(e).__name__)}
+    # ONE LINE PER CALL WHEN HOSTED (2026-11-03): the route, the API's status and the seconds - never the key (it
+    # travels in a header) - so the MCP window and data\health\mcp\mcp.db show every agent call. Not in stdio mode,
+    # where the agent's own client owns this process's output.
+    if HOSTED:
+        print("[call] %s %s %.2fs" % (path, r.status_code, time.perf_counter() - t0), file=sys.stderr, flush=True)
     if r.status_code == 401:
         return {"error": "unauthorized", "status": 401,
                 "message": "No API key was sent. Get a free key at " + SIGNUP_URL}
@@ -211,7 +221,7 @@ def tilla_tiers() -> dict:
 def tilla_inventory(layer: str | None = None, lane: str | None = None) -> dict:
     """Exactly what the caller's key holds. No arguments: every lane per layer with its series
     count. layer=raw|derived|node and lane=1min|hour|daily|...: every series name there. Call
-    this before tilla_latest / tilla_window and use the names it returns. Needs TILLA_API_KEY."""
+    this before tilla_latest / tilla_window and use the names it returns. Needs your API key (hosted: the X-API-Key header; local: TILLA_API_KEY)."""
     return _need_key() or _get("/v1/inventory", auth=True, params={"layer": layer, "lane": lane})
 
 
@@ -222,7 +232,7 @@ def tilla_window(series=None, layer: str = "raw", lane: str = "1min", start: str
     tilla_inventory, or a pattern like 'btc_*' / '*_close'; or `markets` + `fields` ('btc,eth' + 'close,volume' ->
     btc_close, btc_volume, eth_close, eth_volume). layer = raw | derived | node | deep; lane = 1min, 5min, hour,
     daily, ... start/end = 'YYYY-MM-DD[ HH:MM[:SS]]' UTC inclusive, or period = 30d 2m 6m 1y all; no start = the
-    newest bars. limit <= 50000. When `more` is true, call again with start = `next_start`. Needs TILLA_API_KEY."""
+    newest bars. limit <= 50000. When `more` is true, call again with start = `next_start`. Needs your API key (hosted: the X-API-Key header; local: TILLA_API_KEY)."""
     miss = _need_key()
     if miss:
         return miss
@@ -237,12 +247,12 @@ def tilla_window(series=None, layer: str = "raw", lane: str = "1min", start: str
 
 
 def tilla_latest(series, layer: str = "raw", lane: str = "1min") -> dict:
-    """The newest bar of the named series on one lane. Needs TILLA_API_KEY."""
+    """The newest bar of the named series on one lane. Needs your API key (hosted: the X-API-Key header; local: TILLA_API_KEY)."""
     return tilla_window(series, layer=layer, lane=lane, limit=1)
 
 
 def tilla_usage() -> dict:
-    """The caller's plan and budget right now: tier, history days, limits, used today. Needs TILLA_API_KEY."""
+    """The caller's plan and budget right now: tier, history days, limits, used today. Needs your API key (hosted: the X-API-Key header; local: TILLA_API_KEY)."""
     return _need_key() or _get("/v1/usage", auth=True)
 
 
@@ -257,7 +267,7 @@ def tilla_market(market: str, lane: str = "1min", layer: str = "raw", related: b
     """One market in one call: every series of `market` (an id from tilla_markets, e.g. btc, nvda, eurusd, gold) the
     key holds on `lane`, on one clock. layer = raw | derived | node | deep | all. related=True adds its connected
     markets (btc: its ETFs and miners). period = 1d 7d 30d 2m 3m 6m 1y 2y 3y all. At most 200 columns an answer:
-    `series_next_offset` names the next page. Needs TILLA_API_KEY."""
+    `series_next_offset` names the next page. Needs your API key (hosted: the X-API-Key header; local: TILLA_API_KEY)."""
     miss = _need_key()
     if miss:
         return miss
@@ -331,6 +341,23 @@ TITLES = {
 }
 
 
+def _flag_errors(fn):
+    """AN ERROR IS AN ERROR (2026-11-04, the audit): a refused call (no key, wrong key, outside the plan, a budget,
+    the API unreachable) came back as a normal result with isError false, so an agent could read 'no key' as an
+    empty answer. The same structured message now raises ToolError - the client sees isError true."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrapped(*a, **k):
+        out = fn(*a, **k)
+        if isinstance(out, dict) and out.get("error") in ("unauthorized", "forbidden", "rate_limited",
+                                                          "http_error", "unreachable"):
+            from mcp.server.fastmcp.exceptions import ToolError
+            raise ToolError(json.dumps(out))
+        return out
+    return wrapped
+
+
 def build(hosted: bool = False):
     global _MCP, HOSTED
     from mcp.server.fastmcp import FastMCP
@@ -354,7 +381,7 @@ def build(hosted: bool = False):
         # one outside service (the API), so openWorld.
         mcp.tool(title=TITLES[fn.__name__],
                  annotations=ToolAnnotations(title=TITLES[fn.__name__], readOnlyHint=True, destructiveHint=False,
-                                             idempotentHint=True, openWorldHint=True))(fn)
+                                             idempotentHint=True, openWorldHint=True))(_flag_errors(fn))
 
     @mcp.resource("tilla://about")
     def about_resource() -> str:

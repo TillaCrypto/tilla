@@ -12,7 +12,7 @@ clock**, from 1-minute bars to quarterly.
 
 - **Every market lines up.** BTC, NVDA, EUR/USD, the 10-year yield and VIX share the same timestamp. No joins, no drift.
 - **Bitcoin and Ether spot ETF flows, fund by fund**, daily, next to price, funding and open interest.
-- **293,743 derived indicators**, computed bar by bar with no look-ahead.
+- **280,675 derived indicators**, computed bar by bar with no look-ahead.
 - **Our own Bitcoin node**: blocks, mempool and fees on the same clock as the market.
 - **Your copy never breaks.** Go offline and one call refills every missed bar; a second call delivers every value a
   source corrected later.
