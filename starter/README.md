@@ -3,7 +3,7 @@
 Crypto, US stocks and ETFs, FX, indices, rates and macro on one 1-minute clock, plus chain data from our own
 Bitcoin node. 133,784 datapoints: 133,378 raw and 406 from our node - 12,951 US stocks and ETFs, 524 coins,
 78 coin futures, 68 FX pairs and the macro, every value the source's own. Every plan holds all of it; the plan
-decides how far back you can read (Free 15 days, Builder 6 months, Pro 2 years, Max the whole set from 2023-08-10).
+decides how far back you can read (Free 30 days, Builder 1.2 years, Pro 2 years, Max the whole set from 2020-11-27).
 
 This folder takes you from a key to live data in five minutes.
 
@@ -108,7 +108,7 @@ More calls:
 | `/v1/samples` | the free sample, no key: one whole day of every table |
 | `/v1` | the full list of calls |
 
-Layers are `raw` and `node`, from 2023-08-10 to now. `/v1/inventory` lists the lanes each one holds for your key.
+Layers are `raw` (from 2020-11-27) and `node`, to now. `/v1/inventory` lists the lanes each one holds for your key.
 
 
 ## Errors
