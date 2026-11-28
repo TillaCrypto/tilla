@@ -2,9 +2,9 @@
 
 **Aligned market data for quants and AI: crypto, stocks, FX and macro on one clock - straight into your AI agent.**
 
-| 3,854 | 280,675 | 45 · 33 · 44 · 23 | 1-minute to quarterly |
+| 133,784 | 12,951 · 524 · 78 · 68 | 23 spot ETFs, fund by fund | 1-minute to quarterly |
 |---|---|---|---|
-| raw datapoints | indicators, no look-ahead | crypto · US stocks/ETFs · FX · spot ETFs | hourly history from 2017 |
+| datapoints (133,378 raw + 406 from our Bitcoin node) | US stocks/ETFs · coins · coin futures · FX pairs | BTC and ETH, daily flows | every value on one UTC clock |
 
 [TILLA](https://tillacrypto.com) serves crypto spot and derivatives, US stocks and ETFs, FX, rates, macro,
 every Bitcoin and Ether spot ETF fund by fund, and blocks, mempool and fees from our own Bitcoin node - every value
@@ -106,8 +106,8 @@ Resources: `tilla://about`, `tilla://tiers`.
   `more` is false.
 - `403` means the key or the data is outside the plan; `429` means a minute or day budget was hit, and
   `retry_after_seconds` says when to try again.
-- An empty value is real: a closed market carries its last print, but an open market with no print (and a
-  derived value with no mathematical answer) is left empty, never invented.
+- An empty value is real: a closed market carries its last print, but an open market with no print is left
+  empty and named, never invented.
 
 MIT licensed. Data access governed by the TILLA plan terms.
 

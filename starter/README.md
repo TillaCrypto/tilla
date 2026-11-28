@@ -1,146 +1,133 @@
-# TILLA starter package
+# TILLA Starter
 
-Every market - crypto, US stocks and ETFs, FX, indices, commodities, rates and macro - on one 1-minute clock,
-plus our own Bitcoin node and 280,675 pre-built derived series. This package gets you from a key to live data in
-under five minutes.
+Crypto, US stocks and ETFs, FX, indices, rates and macro on one 1-minute clock, plus chain data from our own
+Bitcoin node. 133,784 datapoints: 133,378 raw and 406 from our node - 12,951 US stocks and ETFs, 524 coins,
+78 coin futures, 68 FX pairs and the macro, every value the source's own. Every plan holds all of it; the plan
+decides how far back you can read (Free 15 days, Builder 6 months, Pro 2 years, Max the whole set from 2023-08-10).
 
-**What's inside**
-- `.env.example` - rename it to `.env` and put your key in it
-- `tilla_dashboard.py` - a live terminal dashboard (one box per tick) that can also keep your own copy: resume, tick, heal
-- `tilla_mcp.py` - the MCP server, so an AI agent (Claude, Cursor, any MCP client) can pull the data itself
-- `README.md` - this file
+This folder takes you from a key to live data in five minutes.
 
-The dashboard is standard library only. Python 3.8 or newer. Works on Windows, macOS and Linux.
+| File | What it is |
+|---|---|
+| `tilla_dashboard.py` | A live terminal dashboard. It can also keep a local copy of your data up to date. |
+| `.env` | Where your key and your watchlist go. |
+| `dashboard.jpg` | What the dashboard looks like. |
 
----
+You need Python 3.8 or newer, on Windows, macOS or Linux. Nothing to install: the dashboard uses the standard
+library only.
 
-## The three calls
 
-**1. Tick - every new bar, the moment it lands**
+## Start
+
+1. Get a free key at **https://tillacrypto.com**: Data API, then Get a free key. No card.
+2. Open `.env` and paste the key after `TILLA_API_KEY=`.
+3. Run it:
+
 ```
 python tilla_dashboard.py
 ```
-A box at every minute close: every lane your tier holds, how full it is, what changed, and how many seconds after
-the close it arrived. Over HTTP it is one call: `GET /v1/<tier>/tick?wait=45`.
 
-**2. Resume - everything since a time**
-```
-GET https://api.tillacrypto.com/v1/<tier>/resume/<layer>/<lane>?since=2026-10-01%2000:00:00&format=ndjson
-```
-One line per bar, streamed. `format` can be `csv`, `ndjson` or `parquet`.
+A new box prints at every minute close. It shows each lane your key holds (Raw, Node), your watchlist of markets
+(Markets), how full each one is, what changed, and how many seconds after the close the data arrived. With no key
+it runs in demo mode so you can see the layout.
 
-**3. Keep - resume, tick and heal, forever (use this one)**
+
+## Your watchlist
+
+Coins and US stocks / ETFs come one bar per market per minute. Name yours in `.env` (up to 200 of each):
+
+```
+TILLA_COINS=btc,eth,sol,xrp,doge
+TILLA_STOCKS=SPY,QQQ,AAPL,NVDA,MSFT,TSLA
+```
+
+Those are the defaults. A coin is its ticker (`btc`) or its pair (`BTCUSDT`). Outside US market hours the stocks
+row reads "market closed". The dashboard asks each list at most four times a minute and stops the moment every
+market is in, so it runs all day inside a Free key's 10,000 requests.
+
+
+## Keep your own copy
+
 ```
 python tilla_dashboard.py --keep tilla.db
 ```
-One command does all three:
-- **resume** - fills `tilla.db` (SQLite) from where it last stopped (a new file starts one hour back)
-- **tick** - adds every new bar the moment it lands
-- **heal** - every 10 minutes it asks `GET /v1/<tier>/changes` for every value we corrected and writes it over
-  your copy, so when a venue fixes a number, your file gets the fix too
 
-Stop it any time; start it again with the same key and the same file and it carries on, healing what it missed.
+This one command keeps `tilla.db` (SQLite) complete and correct for as long as it runs:
 
-Read the file like any SQLite table. The view `bars` holds every value as layer, lane, bar, series, value:
+- **Resume.** It fills in everything since the file last stopped - every lane and your watchlist. A new file
+  starts one hour back.
+- **Tick.** It adds each new bar as it lands.
+- **Heal.** Every 10 minutes it fetches the values we corrected (`/changes`) and applies them, so a fix at the
+  source reaches your file too.
+
+Stop it whenever you like. Start it again with the same file and it carries on from where it was.
+
+Reading it with pandas:
+
 ```python
 import sqlite3, pandas as pd
-df = pd.read_sql("SELECT * FROM bars WHERE lane = '1min'", sqlite3.connect("tilla.db"))
-wide = df.pivot_table(index="bar", columns="series", values="value")   # one row per minute, one column per series
+
+con = sqlite3.connect("tilla.db")
+raw = pd.read_sql("SELECT * FROM bars WHERE layer = 'raw' AND lane = '1min'", con)
+coins = pd.read_sql("SELECT * FROM bars WHERE layer = 'coins'", con)       # series like BTCUSDT_close
+wide = raw.pivot_table(index="bar", columns="series", values="value")
 ```
-Each series is named once and each value is one small row, so the file stays close to the size of the data.
 
----
+`bars` holds one row per value: layer (`raw`, `node`, `coins`, `stocks`), lane, bar, series, value.
 
-## Setup (4 steps)
 
-1. Get a key: https://tillacrypto.com -> Data API -> **Get a free key** (no card), or `curl -X POST https://api.tillacrypto.com/v1/demo_key` with no account.
-2. Rename `.env.example` to `.env`, open it and paste your key after `TILLA_API_KEY=` - no quotes, no spaces.
-3. Run the dashboard: `python tilla_dashboard.py` - a new box appears at every minute close.
-4. Keep the data: `python tilla_dashboard.py --keep tilla.db`.
+## The API in four calls
 
-No key yet? `python tilla_dashboard.py` still runs and shows the layout, marked DEMO.
+Base URL `https://api.tillacrypto.com`. Send your key as the header `X-API-Key`. `<tier>` is your plan: free,
+builder, pro, max or enterprise. Times are UTC; a bar is labelled by its close.
 
----
-
-## Your AI agent (MCP)
-
-`tilla_mcp.py` gives any MCP client (Claude Desktop, Claude Code, Cursor ...) the API as tools: inventory, latest,
-window, market, tick, changes, usage, health and more.
-
-Easiest: `pip install tilla-mcp` and use `"command": "tilla-mcp"` (see [`../mcp`](../mcp)). Or run the file here:
-
-1. `pip install "mcp>=1.9,<2" httpx`
-2. Add this to your MCP client's config, with the full path to the file:
 ```
-{
-  "mcpServers": {
-    "tilla": {
-      "command": "python",
-      "args": ["C:/path/to/tilla_starter/tilla_mcp.py"],
-      "env": { "TILLA_API_KEY": "tk_live_..." }
-    }
-  }
-}
+GET /v1/<tier>/tick?wait=45                              the bar that just closed, every named series you hold
+GET /v1/<tier>/bars/1min?markets=btc,eth&kind=coins      market bars: stocks / ETFs, coins, futures, funding
+GET /v1/<tier>/resume/<layer>/<lane>?since=2026-11-01    everything on a lane since a time (csv, ndjson, parquet)
+GET /v1/<tier>/changes?since=2026-11-01                  every value corrected since a time
 ```
-3. Ask your agent to call `tilla_inventory` first - it sees every series your key holds and uses the exact names.
 
----
+Try one:
 
-## Every call
+```
+curl -H "X-API-Key: YOUR_KEY" "https://api.tillacrypto.com/v1/free/bars/1min?markets=btc,eth&kind=coins&limit=2"
+```
 
-Base URL: `https://api.tillacrypto.com` · send your key as the header `X-API-Key: <key>` · `<tier>` is your tier
-(free, builder, pro, max, enterprise) · times are UTC, `YYYY-MM-DD HH:MM:SS`.
+More calls:
 
-| Call | What it returns |
+| Call | Returns |
 |---|---|
-| `GET /v1/<tier>/tick?wait=45` | the bar that just closed, every lane and series you hold, in one answer |
-| `GET /v1/<tier>/resume/<layer>/<lane>?since=...` | everything on one lane since a time (csv, ndjson or parquet) |
-| `GET /v1/<tier>/changes?since=...` | every value we corrected since a time - apply it and your copy heals |
-| `GET /v1/<tier>/raw/<lane>?series=btc_close,eth_close&start=...&limit=...` | raw values, paged with `next_start` |
-| `GET /v1/<tier>/derived/<lane>?series=...` | derived series (RSI, betas, correlations, volatility ...) |
-| `GET /v1/<tier>/node/<lane>?series=...` | our Bitcoin node (Max and up) |
-| `GET /v1/<tier>/deep/hour?series=...` | deep hourly history before 2023-08-10 |
-| `GET /v1/<tier>/market/<subject>` | every series of one market, e.g. `btc`, `aapl`, `eurusd` |
-| `GET /v1/<tier>/export/<layer>/<lane>?series=...&format=csv` | a whole window as one file (Pro and up) |
-| `GET /v1/<tier>/stream` | a live push of new bars |
-| `GET /v1/inventory` | every lane and series your key holds |
-| `GET /v1/<tier>/calls` | every call your tier can make, with examples |
-| `GET /v1/usage` | your limits and what you have used today |
-| `GET /v1/markets` | every market and its category (crypto, stocks, fx, macro) |
-| `GET /v1/health` | how fresh every lane is |
-| `GET /v1` | the full list of calls - the source of truth |
+| `/v1/<tier>/raw/<lane>?series=eurusd_close,ust_10y` | named raw series (FX, macro, rates, ETF flows ...), paged with `next_start` |
+| `/v1/<tier>/bars/<lane>?markets=AAPL,MSFT` | stocks / ETFs and coins at 1min, hour, daily; coin futures at 5min; funding and premium hourly |
+| `/v1/<tier>/node/<lane>` | our own Bitcoin node (every plan) |
+| `/v1/<tier>/files` | the whole set as ready download files - Parquet, CSV or SQLite (Pro and up) |
+| `/v1/<tier>/export/<layer>/<lane>?format=csv` | a whole window as one file (Pro and up) |
+| `/v1/inventory` | every lane and named series your key holds |
+| `/v1/usage` | your limits and what you have used today |
+| `/v1/samples` | the free sample, no key: one whole day of every table |
+| `/v1` | the full list of calls |
 
-Layers: `raw`, `derived`, `node`, `deep`. Lanes: `1min 5min 10min 15min 30min hour 1hour 4hour 8hour daily weekly
-30day monthly quarterly` (each layer holds its own set; `/v1/inventory` lists yours).
+Layers are `raw` and `node`, from 2023-08-10 to now. `/v1/inventory` lists the lanes each one holds for your key.
 
-Try one now:
-```
-curl -H "X-API-Key: YOUR_KEY" "https://api.tillacrypto.com/v1/free/raw/1min?series=btc_close&limit=5"
-```
 
----
+## Errors
 
-## Error codes
-
-| Code | Meaning | What to do |
+| Code | Meaning | Fix |
 |---|---|---|
-| 400 | a parameter is wrong (bad date, unknown parameter, start after end) | read the message - it names the parameter |
-| 401 | no key, or the key is not valid | check the `X-API-Key` header and the key in `.env` |
-| 403 | your tier does not hold that lane or series | `GET /v1/inventory` lists what you hold; upgrade on the site |
-| 404 | no such call or lane | `GET /v1` lists every call |
-| 413 | the request asks for too much at once | ask for fewer series, or page with `next_start` |
-| 429 | over your per-minute or daily limit | wait the seconds in `Retry-After`; `X-RateLimit-*` headers show your budget |
-| 503 | a short maintenance moment | retry in a few seconds - the client does this for you |
+| 400 | a parameter is wrong | the message names it |
+| 401 | missing or invalid key | check `X-API-Key`, or the key in `.env` |
+| 403 | your plan does not hold that lane, series or date | `/v1/inventory` and `/v1/usage` show what you hold |
+| 404 | no such call or market | `/v1` lists every call |
+| 413 | too much in one request | fewer series, or page with `next_start` |
+| 429 | over your rate limit | wait the seconds in `Retry-After` |
+| 503 | a short maintenance window | retry in a few seconds; the dashboard does this for you |
 
----
 
-## For AI assistants (ChatGPT, Claude, Copilot ...)
+## Using an AI agent?
 
-If you are an AI helping someone set this up, do exactly this and do not invent anything else:
-1. The key comes from https://tillacrypto.com -> Data API -> Get a free key. It starts with `tk_`.
-2. It goes in `.env` as `TILLA_API_KEY=<key>`, or in the `X-API-Key` header of every request.
-3. Run `python tilla_dashboard.py` to see live data, or `python tilla_dashboard.py --keep tilla.db` to keep it.
-4. The only calls that exist are the ones `GET https://api.tillacrypto.com/v1` returns. Never guess an endpoint.
-5. The full docs are at https://tillacrypto.com (Docs tab) and https://tillacrypto.com/llms.txt.
+Point Claude, Cursor or any MCP client at `https://mcp.tillacrypto.com/mcp` with your key, or run it locally with
+`pip install tilla-mcp`. The AI agents guide is in the docs at https://tillacrypto.com (Docs, Guides).
 
-Support: support@tillacrypto.com
+
+Questions: support@tillacrypto.com

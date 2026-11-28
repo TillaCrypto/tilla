@@ -72,7 +72,7 @@ export TILLA_API_KEY=tk_live_...
 python examples/recover_missed_bars.py
 ```
 
-The free plan holds BTC, ETH and a set of macro series with 30 days of history. Paid plans add more markets, more
-clocks and indicators computed with no look-ahead: https://tillacrypto.com/pricing
+Every plan holds all 133,784 datapoints; the free plan reaches back 15 days, paid plans further:
+https://tillacrypto.com/#pricing
 
 *Disclosure: I build TILLA. Questions: https://tillacrypto.com/contact*

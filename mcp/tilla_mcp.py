@@ -9,9 +9,9 @@ no browser, no copy-paste.
 Every tool maps to one route of the API; `TOOL_ROUTES` names it.
 
 What it serves:
-  Raw venue data, derived indicators and our own Bitcoin node - crypto spot and
-  derivatives, equities and ETFs, FX, rates and macro - every value on one UTC
-  clock. Plans are nested; the plan is in the path.
+  133,784 datapoints - the source's own values and our own Bitcoin node - crypto spot and
+  derivatives, US stocks and ETFs, FX, rates and macro - every value on one UTC
+  clock. Every plan holds every datapoint; plans differ by history. The plan is in the path.
 
 Auth:
   Set TILLA_API_KEY to a key (tk_live_...). Get a free one at
@@ -45,20 +45,20 @@ API_BASE = os.environ.get("TILLA_API_BASE", "https://api.tillacrypto.com").rstri
 API_KEY = os.environ.get("TILLA_API_KEY", "").strip()
 SIGNUP_URL = "https://tillacrypto.com"
 TIMEOUT = httpx.Timeout(30.0, connect=8.0)
-LAYERS = ("raw", "derived", "node", "deep")   # deep: the hourly history before 2023-08-10
+LAYERS = ("raw", "node")   # 2026-11-26: deep history retired, derived not sold
 
 # The API route each tool calls.
 TOOL_ROUTES = {
     "tilla_status": ("GET", "/v1/status"),
     "tilla_tiers": ("GET", "/v1/tiers"),
     "tilla_inventory": ("GET", "/v1/inventory"),
-    "tilla_window": ("GET", "/v1/{tier}/raw/{lane}"),       # and /derived/ and /node/
+    "tilla_window": ("GET", "/v1/{tier}/raw/{lane}"),       # and /node/
     "tilla_latest": ("GET", "/v1/{tier}/raw/{lane}"),
     "tilla_usage": ("GET", "/v1/usage"),
 }
 
 INSTRUCTIONS = (
-    "TILLA serves raw market data, derived indicators and its own Bitcoin node on one UTC "
+    "TILLA serves 133,784 datapoints of raw market data and its own Bitcoin node on one UTC "
     "clock. Call `tilla_docs` to read the whole manual (every call and plan) in one go. `tilla_tick` returns every series the key holds for the minute just closed in one call, and `tilla_changes` every repaired cell. Use `tilla_status` to check the feed is live and `tilla_tiers` to see the plans. "
     "With a key: call `tilla_inventory` FIRST to get the exact series names the key holds "
     "(never invent a name), then `tilla_latest` for the newest bar or `tilla_window` for a "
@@ -193,17 +193,17 @@ def tilla_about() -> dict:
     """What TILLA is, who it's for, and how to start. No API key needed."""
     return {
         "product": "TILLA - market data on one clock",
-        "what": "Raw venue data, derived indicators computed from it bar by bar with no look-ahead, "
-                "and blocks/mempool from our own Bitcoin node. Every value sits on a UTC bar labelled "
+        "what": "The sources' own values - 12,951 US stocks and ETFs, 524 coins, 78 coin futures, 68 FX pairs, "
+                "indices, commodities, rates, macro and spot ETF flows - and blocks from our own Bitcoin node. Every value sits on a UTC bar labelled "
                 "by the end of the period it covers; every bar is hashed as it lands.",
         "covers": ["crypto spot and derivatives (funding, open interest, long/short, options)",
                    "equities and ETFs", "FX", "commodity and index proxies", "rates and macro",
-                   "sentiment and flows", "the Bitcoin node (Max and above)"],
+                   "sentiment and flows", "our own Bitcoin node (every plan)"],
         "empty_values": "A closed market carries its last real print; an open market with no print, "
-                        "or a derived value with no mathematical answer, is empty - never invented.",
+                        "is empty and named - never invented.",
         "get_a_free_key": SIGNUP_URL,
         "docs": "https://tillacrypto.com/#docs",
-        "openapi": API_BASE + "/openapi.json",
+        "openapi": "https://api.tillacrypto.com/openapi.json",   # R603: the public address, never the hosted server's internal base
         "tools": sorted(TOOL_ROUTES) + ["tilla_about"],
     }
 
@@ -220,7 +220,7 @@ def tilla_tiers() -> dict:
 
 def tilla_inventory(layer: str | None = None, lane: str | None = None) -> dict:
     """Exactly what the caller's key holds. No arguments: every lane per layer with its series
-    count. layer=raw|derived|node and lane=1min|hour|daily|...: every series name there. Call
+    count. layer=raw|node and lane=1min|hour|daily|...: every series name there. Call
     this before tilla_latest / tilla_window and use the names it returns. Needs your API key (hosted: the X-API-Key header; local: TILLA_API_KEY)."""
     return _need_key() or _get("/v1/inventory", auth=True, params={"layer": layer, "lane": lane})
 
@@ -229,15 +229,16 @@ def tilla_window(series=None, layer: str = "raw", lane: str = "1min", start: str
                  end: str | None = None, limit: int = 1000, period: str | None = None, markets=None,
                  fields=None) -> dict:
     """A window of bars. Name exactly what you want, one of: `series` = comma-separated names (at most 200) from
-    tilla_inventory, or a pattern like 'btc_*' / '*_close'; or `markets` + `fields` ('btc,eth' + 'close,volume' ->
-    btc_close, btc_volume, eth_close, eth_volume). layer = raw | derived | node | deep; lane = 1min, 5min, hour,
+    tilla_inventory, or a pattern like 'eurusd_*' / '*_close'; or `markets` + `fields` ('eurusd,gbpusd' + 'close' ->
+    eurusd_close, gbpusd_close). Stocks, ETFs and coins by symbol (AAPL, BTC) are bars: GET /v1/<tier>/bars/<lane>
+    ?kind=stocks|coins&markets=... (see tilla_markets). layer = raw | node; lane = 1min, 5min, hour,
     daily, ... start/end = 'YYYY-MM-DD[ HH:MM[:SS]]' UTC inclusive, or period = 30d 2m 6m 1y all; no start = the
     newest bars. limit <= 50000. When `more` is true, call again with start = `next_start`. Needs your API key (hosted: the X-API-Key header; local: TILLA_API_KEY)."""
     miss = _need_key()
     if miss:
         return miss
     if layer not in LAYERS:
-        return {"error": "bad_layer", "message": "layer is raw, derived, node or deep"}
+        return {"error": "bad_layer", "message": "layer is raw or node"}
     t = _my_tier()
     if isinstance(t, dict):
         return t
@@ -265,7 +266,7 @@ def tilla_markets() -> dict:
 def tilla_market(market: str, lane: str = "1min", layer: str = "raw", related: bool = False,
                  period: str | None = None, limit: int = 500) -> dict:
     """One market in one call: every series of `market` (an id from tilla_markets, e.g. btc, nvda, eurusd, gold) the
-    key holds on `lane`, on one clock. layer = raw | derived | node | deep | all. related=True adds its connected
+    key holds on `lane`, on one clock. layer = raw | node | all. related=True adds its connected
     markets (btc: its ETFs and miners). period = 1d 7d 30d 2m 3m 6m 1y 2y 3y all. At most 200 columns an answer:
     `series_next_offset` names the next page. Needs your API key (hosted: the X-API-Key header; local: TILLA_API_KEY)."""
     miss = _need_key()
@@ -280,10 +281,11 @@ def tilla_market(market: str, lane: str = "1min", layer: str = "raw", related: b
 
 
 def tilla_sample(tier: str = "free") -> dict:
-    """The free sample of one plan (free, builder, pro or max), no key needed: how many series it holds on every
-    lane, and one aligned 1-minute row of real values. The full one-tick files are at /v1/sample/<tier>.csv and
-    .db (named in the answer's `files`)."""
-    return _get("/v1/sample/%s" % tier, auth=False)
+    """TILLA's free sample, the same for every plan, no key needed: what it holds and where to download it - the
+    FULL DAY (one whole UTC day of every raw and node raw table, SQLite, /v1/sample/day.db) and ONE TICK (every
+    datapoint at one moment, CSV, /v1/sample/tick.csv). `tier` is accepted for older callers and ignored: every plan
+    holds the same data, plans differ only by history (2026-11-25)."""
+    return _get("/v1/sample/day", auth=False)
 
 
 def tilla_health() -> dict:
@@ -400,7 +402,24 @@ def main() -> None:
     hosted = transport in ("http", "streamable-http", "streamable_http")
     mcp = build(hosted)
     if hosted:
-        mcp.run(transport="streamable-http")
+        # A PERSON WHO OPENS THE ADDRESS IN A BROWSER GETS THE DOCS, NOT RAW JSON-RPC (2026-11-04, the operator:
+        # "get rid of all these straggling pages"). Only a plain browser page view is redirected (GET, accepts
+        # text/html, not text/event-stream); every MCP client request passes through untouched.
+        import uvicorn
+        inner = mcp.streamable_http_app()
+
+        async def app(scope, receive, send):
+            if scope.get("type") == "http" and scope.get("method") == "GET":
+                acc = dict(scope.get("headers") or []).get(b"accept", b"").decode("latin-1").lower()
+                if "text/html" in acc and "text/event-stream" not in acc:
+                    await send({"type": "http.response.start", "status": 302,
+                                "headers": [(b"location", b"https://tillacrypto.com/docs"),
+                                            (b"cache-control", b"no-store")]})
+                    await send({"type": "http.response.body", "body": b""})
+                    return
+            await inner(scope, receive, send)
+
+        uvicorn.run(app, host=mcp.settings.host, port=mcp.settings.port, log_level=mcp.settings.log_level.lower())
     else:
         mcp.run()  # stdio - the default for local agents
 

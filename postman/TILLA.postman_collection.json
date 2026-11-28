@@ -2,7 +2,7 @@
   "info": {
     "name": "TILLA - market data on one clock",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "# TILLA - market data on one clock\n\nCrypto, US stocks, FX, rates, macro, every BTC/ETH spot ETF fund and our own Bitcoin node on one UTC clock, 1-minute to quarterly, with 280,675 indicators computed with no look-ahead.\n\n## Start in 30 seconds\n1. Get a free key (no card): https://tillacrypto.com - or run **1. Start here > Get a free key**.\n2. Open this collection's **Variables** tab and paste your key into `apiKey`.\n3. Run **Is the API live?**, then anything in **2. Market data**.\n\n`tier` is your plan (free, builder, pro, max). Paid plans add more markets, history and clocks: https://tillacrypto.com/pricing\n\nDocs: https://tillacrypto.com/docs \u00b7 AI agents (MCP): https://tillacrypto.com/mcp \u00b7 Support: support@tillacrypto.com"
+    "description": "# TILLA - market data on one clock\n\nCrypto, US stocks, FX, rates, macro, every BTC/ETH spot ETF fund and our own Bitcoin node on one UTC clock, 1-minute to quarterly, - 133,784 datapoints (12,951 US stocks and ETFs, 524 coins, 78 coin futures, 68 FX pairs, rates, macro).\n\n## Start in 30 seconds\n1. Get a free key (no card): https://tillacrypto.com - or run **1. Start here > Get a free key**.\n2. Open this collection's **Variables** tab and paste your key into `apiKey`.\n3. Run **Is the API live?**, then anything in **2. Market data**.\n\n`tier` is your plan (free, builder, pro, max). Every plan holds every datapoint; paid plans reach further back: https://tillacrypto.com/pricing\n\nDocs: https://tillacrypto.com/docs \u00b7 AI agents (MCP): https://tillacrypto.com/mcp \u00b7 Support: support@tillacrypto.com"
   },
   "auth": {
     "type": "apikey",
@@ -153,19 +153,19 @@
           }
         },
         {
-          "name": "Free sample - one tick of the Free plan",
+          "name": "Free sample - one tick of every datapoint (CSV)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/v1/sample/free",
+              "raw": "{{baseUrl}}/v1/sample/tick.csv",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "v1",
                 "sample",
-                "free"
+                "tick.csv"
               ]
             },
             "description": "Real values, no key.",
@@ -207,24 +207,28 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/v1/{{tier}}/raw/1min?series=btc_close,eth_close&limit=1",
+              "raw": "{{baseUrl}}/v1/{{tier}}/bars/1min?markets=btc,eth&kind=coins&limit=2",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "v1",
                 "{{tier}}",
-                "raw",
+                "bars",
                 "1min"
               ],
               "query": [
                 {
-                  "key": "series",
-                  "value": "btc_close,eth_close"
+                  "key": "markets",
+                  "value": "btc,eth"
+                },
+                {
+                  "key": "kind",
+                  "value": "coins"
                 },
                 {
                   "key": "limit",
-                  "value": "1"
+                  "value": "2"
                 }
               ]
             },
@@ -237,20 +241,24 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/v1/{{tier}}/raw/hour?series=btc_open,btc_high,btc_low,btc_close,btc_volume&limit=24",
+              "raw": "{{baseUrl}}/v1/{{tier}}/bars/hour?markets=btc&kind=coins&limit=24",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "v1",
                 "{{tier}}",
-                "raw",
+                "bars",
                 "hour"
               ],
               "query": [
                 {
-                  "key": "series",
-                  "value": "btc_open,btc_high,btc_low,btc_close,btc_volume"
+                  "key": "markets",
+                  "value": "btc"
+                },
+                {
+                  "key": "kind",
+                  "value": "coins"
                 },
                 {
                   "key": "limit",
@@ -262,12 +270,12 @@
           }
         },
         {
-          "name": "BTC beside DXY, VIX and Fear & Greed (daily)",
+          "name": "DXY, VIX and Fear & Greed (daily)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/v1/{{tier}}/raw/daily?series=btc_close,dxy_close,vix_close,fear_greed&limit=30",
+              "raw": "{{baseUrl}}/v1/{{tier}}/raw/daily?series=dxy_close,vix_close,fear_greed&limit=30",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -280,7 +288,7 @@
               "query": [
                 {
                   "key": "series",
-                  "value": "btc_close,dxy_close,vix_close,fear_greed"
+                  "value": "dxy_close,vix_close,fear_greed"
                 },
                 {
                   "key": "limit",
@@ -289,36 +297,6 @@
               ]
             },
             "description": "Crypto and macro on one clock."
-          }
-        },
-        {
-          "name": "Indicators: RSI, EMA, ATR, correlation (hourly)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/{{tier}}/derived/1hour?series=btc_rsi_14,btc_ema_20,btc_atr_14,btc_corr_30_eth&limit=24",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "{{tier}}",
-                "derived",
-                "1hour"
-              ],
-              "query": [
-                {
-                  "key": "series",
-                  "value": "btc_rsi_14,btc_ema_20,btc_atr_14,btc_corr_30_eth"
-                },
-                {
-                  "key": "limit",
-                  "value": "24"
-                }
-              ]
-            },
-            "description": "Computed bar by bar with no look-ahead."
           }
         },
         {
@@ -348,59 +326,29 @@
           }
         },
         {
-          "name": "History back to 2017 (hourly)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/v1/{{tier}}/deep/hour?series=btc_close&start=2018-01-01&limit=5",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "v1",
-                "{{tier}}",
-                "deep",
-                "hour"
-              ],
-              "query": [
-                {
-                  "key": "series",
-                  "value": "btc_close"
-                },
-                {
-                  "key": "start",
-                  "value": "2018-01-01"
-                },
-                {
-                  "key": "limit",
-                  "value": "5"
-                }
-              ]
-            },
-            "description": "The deep history: hourly prices from each market's first bar (crypto 2017, FX 2002)."
-          }
-        },
-        {
           "name": "Same data as CSV",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/v1/{{tier}}/raw/daily?series=btc_close,eth_close&limit=30&format=csv",
+              "raw": "{{baseUrl}}/v1/{{tier}}/bars/daily?markets=btc,eth&kind=coins&limit=30&format=csv",
               "host": [
                 "{{baseUrl}}"
               ],
               "path": [
                 "v1",
                 "{{tier}}",
-                "raw",
+                "bars",
                 "daily"
               ],
               "query": [
                 {
-                  "key": "series",
-                  "value": "btc_close,eth_close"
+                  "key": "markets",
+                  "value": "btc,eth"
+                },
+                {
+                  "key": "kind",
+                  "value": "coins"
                 },
                 {
                   "key": "limit",
@@ -498,7 +446,7 @@
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "{{baseUrl}}/v1/{{tier}}/stream?layer=raw&lanes=1min&series=btc_close",
+              "raw": "{{baseUrl}}/v1/{{tier}}/stream?layer=raw&lanes=1min&series=eurusd_close",
               "host": [
                 "{{baseUrl}}"
               ],
@@ -518,7 +466,7 @@
                 },
                 {
                   "key": "series",
-                  "value": "btc_close"
+                  "value": "eurusd_close"
                 }
               ]
             },

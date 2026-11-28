@@ -12,17 +12,17 @@ from _tilla import get, tier
 t = tier()
 start = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
 
-rows, cols, nxt = [], None, start
+rows, fields, nxt = [], None, start
 while nxt:                                   # follow next_start until the window is complete
-    d = get(f"/v1/{t}/raw/1min", series="btc_close,eth_close", start=nxt, limit=5000)
-    cols = cols or ["time"] + d["series"]
+    d = get(f"/v1/{t}/bars/1min", markets="btc,eth", kind="coins", start=nxt, limit=5000)
+    fields = fields or d["fields"]
     rows += d["data"]
     nxt = d["next_start"] if d["more"] else None
 
-df = pd.DataFrame(rows, columns=cols)
+df = pd.DataFrame(rows, columns=["time", "sym"] + fields)
 df["time"] = pd.to_datetime(df["time"])
-df = df.set_index("time")
-ret = df.pct_change().dropna()
+closes = df.pivot(index="time", columns="sym", values="close")
+ret = closes.pct_change().dropna()
 
-print(df.tail())
-print(f"\n{len(df)} bars, BTC/ETH 1-minute return correlation over the day: {ret.corr().iloc[0, 1]:.3f}")
+print(closes.tail())
+print(f"\n{len(closes)} bars, BTC/ETH 1-minute return correlation over the day: {ret.corr().iloc[0, 1]:.3f}")

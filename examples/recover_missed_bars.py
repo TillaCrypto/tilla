@@ -16,7 +16,7 @@ import urllib.request
 
 from _tilla import BASE, HEADERS, get, key, tier
 
-LANES = [("raw", "1min")]                      # add ("raw", "hour"), ("derived", "1hour") ... as your plan allows
+LANES = [("raw", "1min")]                      # add ("raw", "hour"), ("node", "hour") ... - every plan holds every lane
 DB = sqlite3.connect("bars.db")
 DB.executescript("""
 CREATE TABLE IF NOT EXISTS bars (lane TEXT, time TEXT, series TEXT, value REAL, PRIMARY KEY (lane, time, series));

@@ -7,6 +7,11 @@
                                                     tick    adds every new bar the moment it lands
                                                     heal    every 10 minutes, applies every value we corrected
 
+Every box also shows your watchlist of markets - coins and US stocks / ETFs, one bar each per minute, and how many
+seconds after the close it reached you. Set it in .env (up to 200 of each; any of the 524 coins or 12,951 stocks):
+    TILLA_COINS=btc,eth,sol
+    TILLA_STOCKS=SPY,QQQ,AAPL,NVDA
+
 No key yet? It still runs: the same box on the clock, marked DEMO, so you can see the layout.
 Standard library only (Python 3.8+). Get a free key at https://tillacrypto.com
 """
@@ -51,9 +56,54 @@ def load_env():
 
 def get(path, key, params=None, timeout=60):
     url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
-    req = urllib.request.Request(url, headers={"X-API-Key": key, "User-Agent": "tilla-dashboard/1.0"})
+    req = urllib.request.Request(url, headers={"X-API-Key": key, "User-Agent": UA})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
+
+
+UA = "tilla-dashboard/2.0"
+DEF_COINS, DEF_STOCKS = "btc,eth,sol,xrp,doge", "SPY,QQQ,AAPL,NVDA,MSFT,TSLA"
+
+
+def watchlist(env):
+    """[(kind, [symbols])] from .env - coins by ticker (btc) or pair (BTCUSDT), stocks / ETFs by ticker."""
+    out = []
+    for kind, name, dflt in (("coins", "TILLA_COINS", DEF_COINS), ("stocks", "TILLA_STOCKS", DEF_STOCKS)):
+        syms = [s.strip().upper() for s in env.get(name, dflt).split(",") if s.strip()][:200]
+        if syms:
+            out.append((kind, syms))
+    return out
+
+
+def bars_at(key, tier, kind, syms, at):
+    """One market bar per symbol at the bar labelled `at` -> {symbol: {field: value}} (empty until it lands)."""
+    d = get("/v1/%s/bars/1min" % tier, key, {"markets": ",".join(syms), "kind": kind, "start": at, "end": at},
+            timeout=30)
+    f = d.get("fields") or []
+    return {r[1]: dict(zip(f, r[2:])) for r in d.get("data") or [] if r[0] == at}, d.get("markets") or []
+
+
+def us_session(t):
+    """True inside the US regular session (9:30-16:00 New York, Monday-Friday) at unix time t. New York's offset by
+    the US rule (daylight time from the second Sunday of March to the first Sunday of November, at 2:00 local).
+    Holidays are not listed here: on one, the venue's own newest bar is hours old and the row reads closed anyway."""
+    y = time.gmtime(t).tm_year
+
+    def sunday(month, nth):                      # the nth Sunday of a month, as a day of the month
+        first = calendar.weekday(y, month, 1)    # Monday = 0
+        return 1 + (6 - first) % 7 + 7 * (nth - 1)
+    dst_on = calendar.timegm((y, 3, sunday(3, 2), 7, 0, 0))     # 2:00 EST = 7:00 UTC
+    dst_off = calendar.timegm((y, 11, sunday(11, 1), 6, 0, 0))  # 2:00 EDT = 6:00 UTC
+    ny = time.gmtime(t - (4 if dst_on <= t < dst_off else 5) * 3600)
+    mins = ny.tm_hour * 60 + ny.tm_min
+    return ny.tm_wday < 5 and 9 * 60 + 30 < mins <= 16 * 60     # a 1min bar labelled by its close: 9:31 .. 16:00
+
+
+def newest_bar(key, tier, kind, syms):
+    """The newest bar the venue has for these markets (a shut stock market answers with its last close)."""
+    d = get("/v1/%s/bars/1min" % tier, key, {"markets": ",".join(syms), "kind": kind, "limit": 1}, timeout=30)
+    rows = d.get("data") or []
+    return rows[-1][0] if rows else None
 
 
 def colour(pct):
@@ -84,7 +134,7 @@ def row(cells, widths):
 
 def draw(n, bar, blocks, drift_ms, raw_s, total_s, clean, demo):
     """blocks: [('Raw'|'Derived'|'Node', [(lane, filled, owed, new, same, carried, notes)])]"""
-    W = [10, 8, 15, 9, 9, 10, 22]
+    W = [10, 13, 15, 9, 9, 10, 18]
     rule = lambda l, m, r: l + m.join("─" * w for w in W) + r
     out = ["", " " * 40 + B_("Tick %d" % n) + (Y + "   DEMO" + X if demo else ""),
            "  " + time.strftime("%H:%M", time.gmtime(bar)), rule("┌", "┬", "┐")]
@@ -94,7 +144,7 @@ def draw(n, bar, blocks, drift_ms, raw_s, total_s, clean, demo):
         pct = 100.0 * filled / owed
         c = colour(pct)
         side = ["  " + c + "●" + X, " " + c + ("100%" if pct >= 99.95 else "%.1f%%" % pct) + X]
-        out.append(row([name, "Owed", "Filled", "New", "Same", "Carried", "Notes"], W))
+        out.append(row([name, "Lane", "Filled / owed", "New", "Same", "Closed", "Notes"], W))
         lines = list(lanes) + [None] * max(0, 2 - len(lanes))
         for i, ln in enumerate(lines):
             first = side[i] if i < 2 else ""
@@ -219,7 +269,7 @@ def resume(db, key, tier, lanes):
     for ly, ln in lanes:
         since = _edge(db, ly, ln, "max") or first
         url = API + "/v1/%s/resume/%s/%s?" % (tier, ly, ln) + urllib.parse.urlencode({"since": since, "format": "csv"})
-        req = urllib.request.Request(url, headers={"X-API-Key": key, "User-Agent": "tilla-dashboard/1.0"})
+        req = urllib.request.Request(url, headers={"X-API-Key": key, "User-Agent": UA})
         try:
             with urllib.request.urlopen(req, timeout=300) as r:
                 head = None
@@ -236,17 +286,86 @@ def resume(db, key, tier, lanes):
     print("  resumed %s bar(s) into the file - now healing, then ticking" % format(total, ","))
 
 
-def live(key, tier, keep=None):
+def resume_markets(db, key, tier, wl):
+    """Your watchlist since the file's last market bar (a new file starts one hour back), page by page.
+    In the file a market is layer 'coins' or 'stocks', lane '1min', series SYMBOL_field (BTCUSDT_close)."""
+    first = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() - 3600))
+    for kind, syms in wl:
+        start, total = _edge(db, kind, "1min", "max") or first, 0
+        try:
+            while True:
+                d = get("/v1/%s/bars/1min" % tier, key, {"markets": ",".join(syms), "kind": kind, "start": start,
+                                                         "limit": 10000}, timeout=120)
+                f = d.get("fields") or []
+                for r in d.get("data") or []:
+                    keep_rows(db, kind, "1min", r[0], ["%s_%s" % (r[1], x) for x in f], r[2:])
+                    total += 1
+                db.commit()
+                if not (d.get("more") and d.get("next_start")) or d["next_start"] <= start:
+                    break
+                start = d["next_start"]
+        except Exception as e:                                              # noqa: BLE001
+            print("  resume %s: %s" % (kind, e))
+        print("  resumed %s %s bar(s) into the file" % (format(total, ","), kind))
+
+
+# WHEN THE WATCHLIST IS ASKED: a market bar lands a few seconds after the minute (the base stores it the moment the
+# venue answers). Four asks at most per kind per minute, stopping the moment every market is in - so a Free key's
+# 10,000 requests a day cover the dashboard all day with room to spare.
+MK_ASKS = (8, 18, 33, 50)
+
+
+def markets_tick(key, tier, kind, syms, at, B, prev):
+    """The watchlist's bar at `at` -> one row for the box, plus what it got (for --keep)."""
+    got, names, by = {}, [], None
+    for s in MK_ASKS:
+        while time.time() < B + s:
+            time.sleep(0.05)
+        try:
+            g, names = bars_at(key, tier, kind, syms, at)
+        except Exception as e:                                              # noqa: BLE001
+            return (kind + " 1min", 0, len(syms), 0, 0, 0, str(e)[:20]), {}, False, time.time() - B
+        if len(g) > len(got):
+            by = time.time() - B
+        got = g
+        if names and len(got) >= len(names):
+            break
+        if kind == "stocks" and not us_session(B):
+            break                                       # the market is shut: what traded after hours is all there is
+    owed = len(names) or len(syms)
+    shut = 0
+    if len(got) < owed and kind == "stocks":
+        if not us_session(B):                                   # after hours: a stock with no bar did not trade
+            shut = owed - len(got)
+        else:
+            try:                                                # a holiday: the venue's own newest bar is old
+                nb = newest_bar(key, tier, kind, syms)
+                if nb is None or time.time() - _t(nb) > 900:
+                    shut = owed - len(got)
+            except Exception:                                               # noqa: BLE001
+                pass
+    new = sum(1 for sym, v in got.items() if prev.get(sym) != v.get("close"))
+    for sym, v in got.items():
+        prev[sym] = v.get("close")
+    miss = owed - len(got) - shut
+    notes = ("market closed" if shut else "") + ("%d no bar yet" % miss if miss else "") + \
+            (("by %ds" % by) if by and not shut and not miss else "")
+    return (kind + " 1min", len(got) + shut, owed, new, len(got) - new, shut, notes), got, miss == 0, by or 0.0
+
+
+def live(key, tier, keep=None, wl=()):
     inv = get("/v1/inventory", key)
     tier = tier or inv.get("tier") or "free"
     lanes = [(ly, ln) for ly in ("raw", "derived", "node")
              for ln in sorted(((inv.get("lanes") or {}).get(ly) or {}), key=lambda x: STEP.get(x, 10 ** 9))
              if ln in STEP]
-    print(B_("TILLA") + "  %s tier  -  %d lanes  -  a box every minute, the moment the bar lands. Ctrl-C to stop." % (
-        tier.upper(), len(lanes)))
+    print(B_("TILLA") + "  %s tier  -  %d lanes  -  watchlist %s  -  a box every minute, the moment the bar lands. "
+          "Ctrl-C to stop." % (tier.upper(), len(lanes), " + ".join("%d %s" % (len(s), k) for k, s in wl) or "off"))
     db = open_keep(keep) if keep else None
+    mk_prev = {k: {} for k, _s in wl}
     if db:
         resume(db, key, tier, lanes)
+        resume_markets(db, key, tier, wl)
         try:
             heal(db, key, tier)
         except Exception as e:                                              # noqa: BLE001
@@ -282,13 +401,24 @@ def live(key, tier, keep=None):
             with lock:
                 for nm, L in (d.get("lanes") or {}).items():
                     got[nm] = (L, time.time() - B)
+        mk = {}
+
+        def ask_mk(kind, syms):
+            r = markets_tick(key, tier, kind, syms, at, B, mk_prev[kind])
+            with lock:
+                mk[kind] = r                            # (row, bars, whole, seconds after the close it landed)
         ths = [threading.Thread(target=ask, args=(v,)) for v in groups.values()]
+        ths += [threading.Thread(target=ask_mk, args=(k, s)) for k, s in wl]
         [t.start() for t in ths]
         [t.join() for t in ths]
         blocks, raw_s, ok = {}, 0.0, True
         for nm in sorted(got, key=lambda k: (k.split("/")[0], STEP.get(k.split("/")[1], 0))):
             L, s = got[nm]
             ly, ln = nm.split("/")
+            if ly == "node" and not L.get("error") and not L.get("complete"):
+                # our node folds BLOCKS: a ten-minute window in which no block landed has no bar - not a fault
+                blocks.setdefault(ly, []).append((ln, 0, 0, 0, 0, 0, "no block in window"))
+                continue
             if L.get("error") or not L.get("complete"):
                 ok = False
                 blocks.setdefault(ly, []).append((ln, 0, L.get("sold") or 0, 0, 0, 0, "not in yet"))
@@ -308,18 +438,29 @@ def live(key, tier, keep=None):
                 with DB_LOCK:
                     keep_rows(db, ly, ln, L.get("bar"), series, vals)
             notes = ("%d pending" % emp["pending"]) if emp.get("pending") else ""
-            blocks.setdefault(ly, []).append((ln, min(have + (emp.get("closed") or 0), owed), owed, new, same,
-                                              emp.get("closed") or 0, notes))
+            # A VALUE PENDING ON ITS FIRST TICK IS NORMAL - a venue that publishes a few seconds late (thin FX pairs,
+            # late printers); it lands on the next ask of this bar. It is named in Notes and does not turn the dot,
+            # the same rule the base's own card follows.
+            blocks.setdefault(ly, []).append((ln, min(have + (emp.get("closed") or 0) + (emp.get("pending") or 0),
+                                                      owed), owed, new, same, emp.get("closed") or 0, notes))
             if ly == "raw" and ln == "1min":
                 raw_s = s
+        for kind, _syms in wl:
+            line, bars, whole, _s = mk.get(kind) or ((kind + " 1min", 0, 0, 0, 0, 0, "no answer"), {}, False, 0)
+            blocks.setdefault("markets", []).append(line)
+            ok = ok and whole
+            if db and bars:
+                with DB_LOCK:
+                    for sym, v in bars.items():
+                        keep_rows(db, kind, "1min", at, ["%s_%s" % (sym, f) for f in v], list(v.values()))
         if db:
             with DB_LOCK:
                 db.commit()
-        total_s = max([s for _L, s in got.values()] or [0])
+        total_s = max([s for _L, s in got.values()] + [v[3] for v in mk.values()] or [0])
         clean = clean + 1 if ok else 0
-        names = {"raw": "Raw", "derived": "Derived", "node": "Node"}
-        draw(n, B, [(names[k], blocks[k]) for k in ("raw", "derived", "node") if k in blocks], drift_ms, raw_s or total_s,
-             total_s, clean, False)
+        names = {"raw": "Raw", "derived": "Derived", "node": "Node", "markets": "Markets"}
+        draw(n, B, [(names[k], blocks[k]) for k in ("raw", "derived", "node", "markets") if k in blocks], drift_ms,
+             raw_s or total_s, total_s, clean, False)
 
 
 # ---- demo: no key yet - the same box on the clock ----------------------------------------------------
@@ -334,14 +475,14 @@ def demo():
             time.sleep(0.05)
         n += 1
         clean += 1
-        raw = [("1min", 916, 916, random.randint(780, 840), 0, 57, "")]
-        der = [("1min", 21547, 21547, random.randint(19000, 20500), 0, 100, "")]
+        raw = [("1min", 1765, 1765, random.randint(1500, 1700), 0, 0, "")]
+        node = [("1min", 61, 61, random.randint(5, 20), 0, 0, "")]
+        mkt = [("coins 1min", 5, 5, 5, 0, 0, "by 9s"), ("stocks 1min", 6, 6, 6, 0, 0, "by 9s")]
         if B % 300 == 0:
-            raw.append(("5min", 63, 63, 56, 0, 0, ""))
-            der.append(("5min", 21547, 21547, 20300, 0, 0, ""))
-        for lst in (raw, der):
+            raw.append(("5min", 471, 471, 469, 0, 0, ""))
+        for lst in (raw, node):
             lst[:] = [(a, b, c, d, b - d - f, f, g) for a, b, c, d, _e, f, g in lst]
-        draw(n, B, [("Raw", raw), ("Derived", der)], 0, 5.0, 6.0, clean, True)
+        draw(n, B, [("Raw", raw), ("Node", node), ("Markets", mkt)], 0, 5.0, 9.0, clean, True)
 
 
 if __name__ == "__main__":
@@ -350,7 +491,7 @@ if __name__ == "__main__":
     try:
         keep = sys.argv[sys.argv.index("--keep") + 1] if "--keep" in sys.argv[:-1] else None
         if key:
-            live(key, env.get("TILLA_TIER", "").lower(), keep)
+            live(key, env.get("TILLA_TIER", "").lower(), keep, watchlist(env))
         else:
             demo()
     except KeyboardInterrupt:
