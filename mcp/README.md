@@ -10,18 +10,27 @@
 every Bitcoin and Ether spot ETF fund by fund, and blocks, mempool and fees from our own Bitcoin node - every value
 on one UTC clock.
 
-This is the official [Model Context Protocol](https://modelcontextprotocol.io) server: 14 read-only tools for
-Claude, Cursor or any MCP client. **Free key, no card** - or no install at all with the hosted server
+This is the official [Model Context Protocol](https://modelcontextprotocol.io) server: 16 tools for Claude, ChatGPT,
+Cursor or any MCP client - 14 data tools, `tilla_free_key` (a free key in one call, no account) and `tilla_scan`
+(TILLA Scan: a free fault check of ANY data set). No install at all with the hosted server
 `https://mcp.tillacrypto.com/mcp`.
 
-- Site: https://tillacrypto.com · Docs: https://tillacrypto.com/docs · Plans and free samples: https://tillacrypto.com/pricing
+- Site: https://tillacrypto.com · Docs: https://tillacrypto.com/#docs · Plans: https://tillacrypto.com/#pricing
 - Ask your agent things like *"BTC price against spot ETF flows this month"* or *"NVDA and BTC on one hourly chart"*.
 
 ## Connect in 30 seconds
 
-1. **Get a free API key** at **https://tillacrypto.com** (no card), or `POST https://api.tillacrypto.com/v1/demo_key`
-   for one with no account.
-2. Add the server to your MCP client.
+**Fastest - Claude.ai, ChatGPT or any app with "add a custom connector":** paste this address, nothing else:
+
+```
+https://mcp.tillacrypto.com/mcp
+```
+
+Then just ask. With no key, your AI calls `tilla_free_key` and gets a free one on the spot (no account, no card) and
+passes it to every tool as `api_key`. Already have a key? Put it in the address so you never think about it again:
+`https://mcp.tillacrypto.com/mcp?key=tk_live_your_key`.
+
+Want your own key you can rotate? Make a free account at **https://tillacrypto.com** (Data API, Get a free key).
 
 ### Claude Desktop / Claude Code / Cursor (local, stdio)
 
@@ -61,7 +70,8 @@ TILLA_MCP_TRANSPORT=http python tilla_mcp.py
 
 ## Tools
 
-Every tool calls a real route of the API (`TOOL_ROUTES` in `tilla_mcp.py` names it).
+Every data tool calls a real route of the API (`TOOL_ROUTES` in `tilla_mcp.py` names it). Every tool that needs a key
+also takes `api_key`, so a key from `tilla_free_key` works in the same chat in any client.
 
 | Tool | Key? | What it does | API call |
 |---|---|---|---|
@@ -74,10 +84,12 @@ Every tool calls a real route of the API (`TOOL_ROUTES` in `tilla_mcp.py` names 
 | `tilla_usage` | yes | The key's plan and budget right now | `GET /v1/usage` |
 | `tilla_markets` | no | Every market, its category and related markets | `GET /v1/markets` |
 | `tilla_market` | yes | One market (and optionally its related ones) on one clock | `GET /v1/<tier>/market/<id>` |
-| `tilla_sample` | no | The free sample of a plan: series per lane + one real row | `GET /v1/sample/<tier>` |
+| `tilla_sample` | no | The free sample: one whole day of every table, and one tick | `GET /v1/sample/day` |
 | `tilla_health` | no | The newest bar of every lane - is the data current | `GET /v1/health` |
 | `tilla_docs` | no | The whole API manual in one call | `GET /llms-full.txt` + `GET /v1` |
 | `tilla_tick` | yes | Every series the key holds for the bar that just closed, one call | `GET /v1/<tier>/tick` |
+| `tilla_free_key` | no | A free key at once - no account (one per person per day) | `POST /v1/demo_key` |
+| `tilla_scan` | no | TILLA Scan: give it data or a public link (CSV, JSON, Parquet, SQLite, .gz) - faults and things to look at, per table and column. Hosted server only; the data is deleted after the scan | the site's scanner |
 | `tilla_changes` | yes | Every value repaired since a time, so a kept copy stays correct | `GET /v1/<tier>/changes` |
 
 Resources: `tilla://about`, `tilla://tiers`.
