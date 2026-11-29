@@ -37,9 +37,10 @@ Without `uv`: run `pip install tilla-mcp`, then use `"command": "tilla-mcp"` and
 Call the `tilla_status` tool. It answers with the API's live status. Then `tilla_tiers` lists the plans and what
 the key can read.
 
-## The 14 tools
+## The 16 tools
 
 `tilla_about` · `tilla_status` · `tilla_tiers` · `tilla_inventory` · `tilla_window` · `tilla_latest` · `tilla_usage` ·
-`tilla_markets` · `tilla_market` · `tilla_sample` · `tilla_health` · `tilla_docs` · `tilla_tick` · `tilla_changes`
+`tilla_markets` · `tilla_market` · `tilla_sample` · `tilla_health` · `tilla_docs` · `tilla_tick` · `tilla_changes` ·
+`tilla_free_key` (makes a free key, no account) · `tilla_scan` (TILLA Scan: checks any data file)
 
-Docs: https://tillacrypto.com/docs · Source: `mcp/tilla_mcp.py` in this repo (MIT).
+Docs: https://tillacrypto.com/#docs · Source: `mcp/tilla_mcp.py` in this repo (MIT).
