@@ -1,7 +1,7 @@
 [project]
 name = "tilla-mcp"
 version = "2.1.0"
-description = "MCP server for TILLA - raw venue data, derived indicators and Bitcoin node data on one UTC clock. Let any AI agent pull model-ready market data directly."
+description = "MCP server for TILLA - 133,616 datapoints of market data and our own Bitcoin node on one UTC clock, 6 years deep, plus TILLA Scan for any data set. Let any AI agent pull model-ready market data directly."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
