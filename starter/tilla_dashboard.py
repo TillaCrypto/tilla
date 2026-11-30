@@ -8,7 +8,7 @@
                                                     heal    every 10 minutes, applies every value we corrected
 
 Every box also shows your watchlist of markets - coins and US stocks / ETFs, one bar each per minute, and how many
-seconds after the close it reached you. Set it in .env (up to 200 of each; any of the 524 coins or 12,951 stocks):
+seconds after the close it reached you. Set it in .env (up to 200 of each; any of the 524 coins or 12,927 stocks):
     TILLA_COINS=btc,eth,sol
     TILLA_STOCKS=SPY,QQQ,AAPL,NVDA
 
