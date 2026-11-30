@@ -2,17 +2,18 @@
 
 **Aligned market data for quants and AI: crypto, stocks, FX and macro on one clock - straight into your AI agent.**
 
-| 133,784 | 12,951 · 524 · 78 · 68 | 23 spot ETFs, fund by fund | 1-minute to quarterly |
+| 133,616 | 12,927 · 524 · 78 · 68 | 23 spot ETFs, fund by fund | 6 years, 1-minute to quarterly |
 |---|---|---|---|
-| datapoints (133,378 raw + 406 from our Bitcoin node) | US stocks/ETFs · coins · coin futures · FX pairs | BTC and ETH, daily flows | every value on one UTC clock |
+| datapoints (133,210 market + 406 from our Bitcoin node) | US stocks/ETFs · coins · coin futures · FX pairs | BTC and ETH, daily flows | every bar since 2020-11-27, one UTC clock |
 
 [TILLA](https://tillacrypto.com) serves crypto spot and derivatives, US stocks and ETFs, FX, rates, macro,
 every Bitcoin and Ether spot ETF fund by fund, and blocks, mempool and fees from our own Bitcoin node - every value
 on one UTC clock.
 
-This is the official [Model Context Protocol](https://modelcontextprotocol.io) server: 16 tools for Claude, ChatGPT,
-Cursor or any MCP client - 14 data tools, `tilla_free_key` (a free key in one call, no account) and `tilla_scan`
-(TILLA Scan: a free fault check of ANY data set). No install at all with the hosted server
+This is the official [Model Context Protocol](https://modelcontextprotocol.io) server: 22 tools for Claude, ChatGPT,
+Cursor or any MCP client - the data tools (latest, window, market, tick, changes, search, coverage, export ...),
+`tilla_free_key` (a free key in one call, no account) and TILLA Scan for ANY data set: `tilla_scan` ->
+`tilla_scan_findings` -> `tilla_scan_validate` -> `tilla_scan_compare`. No install at all with the hosted server
 `https://mcp.tillacrypto.com/mcp`.
 
 - Site: https://tillacrypto.com · Docs: https://tillacrypto.com/#docs · Plans: https://tillacrypto.com/#pricing
