@@ -14,10 +14,10 @@ library only.
 
 ## What TILLA holds
 
-**133,784 datapoints on one UTC clock, from 1-minute bars to quarterly, since November 2020** (a market or series
+**133,616 datapoints on one UTC clock, from 1-minute bars to quarterly, since November 2020** (a market or series
 born later starts on its own first bar):
 
-- **12,951 US stocks and ETFs** - open, high, low, close, volume, trade count and VWAP. 2,324 of them at 1 minute and
+- **12,927 US stocks and ETFs** - open, high, low, close, volume, trade count and VWAP. 2,324 of them at 1 minute and
   hourly, every one of them daily.
 - **524 coins** - the same bar plus quote volume and taker buy volume. 150 at 1 minute and hourly, all 524 daily.
 - **78 coin futures** - open interest, long/short ratios, taker ratios (5 minutes), funding at each settlement, and the
@@ -40,10 +40,10 @@ Every plan holds every datapoint. The plan decides how far back you can read.
 
 | Plan | Price | History | Requests | Also |
 |---|---|---|---|---|
-| Free | $0, no card | the last 30 days | 100 a minute, 10,000 a day | the live tick, resume, corrections |
-| Builder | $49 / month | 1.2 years | 120 a minute, 200,000 a day | everything in Free |
-| Pro | $199 / month | 2 years | 300 a minute, 2,000,000 a day | monthly download files, bulk export, commercial use |
-| Max | $349 / month | everything since 2020-11-27 | no limit | everything in Pro |
+| Free | $0, no card | the last 30 days | 100 a minute, 10,000 a day | the live tick, resume, corrections, 5 TILLA Scans a day |
+| Builder | $49 / month | 1.2 years | 120 a minute, 200,000 a day | everything in Free, unlimited TILLA Scan |
+| Pro | $199 / month | 3 years | 300 a minute, 2,000,000 a day | monthly download files, bulk export, commercial use |
+| Max | $349 / month | 6 years - every bar since 2020-11-27 | no limit | everything in Pro |
 
 Upgrade or manage your plan at https://tillacrypto.com (Data API).
 
@@ -76,6 +76,50 @@ Those are the defaults. A coin is its ticker (`btc`) or its pair (`BTCUSDT`). Ou
 row reads "market closed". The dashboard asks each list at most four times a minute and stops the moment every
 market is in, so it runs all day inside a Free key's 10,000 requests.
 
+
+## Download everything, then tick with TILLA (`tilla.py`)
+
+One file, the standard library only. It reads your key from `.env`.
+
+```
+python tilla.py plan                                                          your plan and its history
+python tilla.py download --format sqlite --days 2026-11-23..2026-11-29 --out data   EVERYTHING of those days
+python tilla.py download --format sqlite --start 2026-11-01 --out data         from a day to today
+python tilla.py download --format parquet --days 2026-11-23..2026-11-29 --out data   the same as Parquet
+python tilla.py download --format csv --days 2026-11-23..2026-11-29 --out data       the same as CSV
+python tilla.py download --format sqlite --only crypto --days ... --out data          one part: crypto | stocks | fx | macro | node
+python tilla.py download --format parquet --out data                           Pro / Max: every monthly file you hold
+python tilla.py download --format sqlite --markets AAPL,MSFT --days ... --out data   chosen symbols only
+python tilla.py follow --out data                                              resume to now, then a line every minute
+python tilla.py search btc                                                     find any series or symbol
+python tilla.py coverage --series eurusd_close                                 first and newest bar
+```
+
+- **Where it lands - one file per cadence, like TILLA's own stores.** SQLite: `data\1min.db`, `5min.db`, `10min.db`,
+  `30min.db`, `hour.db`, `daily.db`, `weekly.db`, `monthly.db`, `quarterly.db`. Each holds every table of its cadence:
+  `raw_<cadence>` (every named series: FX, macro, rates, crypto, ETF flows ...), `node_<cadence>` (our Bitcoin node),
+  `stocks_<cadence>`, `coins_<cadence>`, `futures_5min`, `funding_hour`, `premium_hour` (one row per symbol per bar).
+  `--layout one` puts everything in `data\tilla.db`. CSV / Parquet: `data\<cadence>\<table>.csv | .parquet`.
+- **A date range is everything:** every named series, the node, and every stock / ETF, coin and future (200 symbols a
+  call; 1-minute and hourly bars for the 2,324 stocks & ETFs and 150 coins TILLA keeps at those cadences, daily bars
+  for all 12,927 and 524). Measured: one day of everything for Max, SQLite, 0.88 GB in 31 s. If your plan's daily row
+  limit is reached it stops cleanly; run the same command again later and it carries on.
+- **Pro and Max with no range** download the ready monthly files: every table and every cadence, as Parquet, gzip CSV
+  or SQLite. A broken download carries on where it stopped, and every file's size is checked.
+- **`follow`** fills everything since your newest bar INTO THE SAME FILES, then stores every closed bar and prints how
+  many seconds after the bar's close it reached you (every tick's timing is kept in `data\follow.db`). Every 10
+  minutes it applies the values TILLA corrected. Ctrl-C stops it; run it again and it carries on.
+- Every time is UTC, and a bar labelled T covers (T-1, T].
+- The same calls from your own code:
+
+```python
+from tilla import Tilla
+t = Tilla()                                   # the key from .env
+t.search("btc")["symbols"][:3]
+t.bars("AAPL,MSFT", lane="daily", start="2026-11-01")
+t.window("eurusd_close,ust_10y", lane="daily", start="2026-01-01")
+t.tick()                                      # everything that just closed
+```
 
 ## Keep your own copy
 
