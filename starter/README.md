@@ -234,8 +234,9 @@ one hourly chart"*, *"scan this CSV for problems"*.
 
 - **No key yet?** Add `https://mcp.tillacrypto.com/mcp` without one. Your AI calls the `tilla_free_key` tool, gets a
   free key on the spot (no account) and uses it.
-- **16 tools:** the latest bar, a range of bars, one whole market, the live tick, corrections, your plan and usage,
-  the plans, every market, the docs, a free key, and `tilla_scan` - TILLA Scan on data your AI pastes or links.
+- **22 tools:** the latest bar, a range of bars, one whole market, the live tick, corrections, search, coverage, an
+  export link, your plan and usage, the plans, every market, the docs, a free key, and TILLA Scan for any data your AI
+  pastes or links: `tilla_scan` -> `tilla_scan_findings` -> `tilla_scan_validate` -> `tilla_scan_compare`.
 - **Local instead** (Claude Desktop, Claude Code, Cursor): `pip install tilla-mcp`, then set `TILLA_API_KEY` to your
   key. Guide: https://tillacrypto.com/#d-g-mcp
 
