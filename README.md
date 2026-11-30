@@ -8,9 +8,9 @@
 # TILLA
 
 Market data on **one UTC clock**: US stocks and ETFs, coins, coin futures, FX, rates and macro, from 1-minute bars to
-quarterly, since November 2020.
+quarterly - **6 years, every bar since November 27, 2020**.
 
-- **133,784 datapoints** (133,378 raw + 406 from our own Bitcoin node): 12,951 US stocks and ETFs, 524 coins, 78 coin
+- **133,616 datapoints** (133,210 market + 406 from our own Bitcoin node): 12,927 US stocks and ETFs, 524 coins, 78 coin
   futures (open interest, funding, long/short), 68 FX pairs, indices, commodities, rates and macro.
 - **Every market on the same timestamp.** BTC, NVDA, EUR/USD and the 10-year yield line up bar for bar.
 - **Bitcoin and Ether spot ETF flows, fund by fund**, daily.
@@ -23,15 +23,20 @@ Site: https://tillacrypto.com · Docs: https://tillacrypto.com/#docs · Plans: h
 
 **1. Get a free key** (no card): https://tillacrypto.com -> Data API -> Get a free key.
 
-**2. Run the starter package** - a live terminal dashboard that also keeps a local copy of your data up to date:
+**2. Download and keep it live with the starter package** (Python 3.8+, standard library only; put your key in
+`starter/.env` first):
 
 ```
 cd starter
-python tilla_dashboard.py
+python tilla.py download --format sqlite --days 2026-11-23..2026-11-29 --out data   # a week of everything
+python tilla.py follow --out data                                                   # resume to now, then every minute
+python tilla_dashboard.py                                                           # a live terminal dashboard
 ```
 
-Put your key in `starter/.env` first. Python 3.8+, standard library only. Everything it can do, and every call, is in
-[`starter/README.md`](starter/README.md). The same files download as https://tillacrypto.com/starter.zip.
+The download lands like TILLA's own stores - one file per cadence (`data/1min.db`, `5min.db`, `hour.db`, `daily.db`
+...), each holding every table of that cadence: the named series, our node, and every stock, ETF, coin and future.
+Parquet and CSV work the same way. Everything it can do is in [`starter/README.md`](starter/README.md); the same files
+download as https://tillacrypto.com/starter.zip.
 
 **3. Or call the API directly:**
 
@@ -61,14 +66,30 @@ Every route: https://api.tillacrypto.com/openapi.json · A [Postman collection](
 |---|---|---|---|
 | Free | $0, no card | the last 30 days | 100 a minute |
 | Builder | $49 / month | 1.2 years | 120 a minute |
-| Pro | $199 / month | 2 years, plus monthly download files | 300 a minute |
-| Max | $349 / month | everything since 2020-11-27 | no limit |
+| Pro | $199 / month | 3 years, plus monthly download files | 300 a minute |
+| Max | $349 / month | 6 years - every bar since 2020-11-27 | no limit |
+
+Every plan holds all 133,616 datapoints. Builder, Pro and Max include unlimited **TILLA Scan**.
+
+## TILLA Scan - check any data file
+
+Drop any CSV, TSV, JSON, Parquet or SQLite file into https://tillacrypto.com/#verity (it runs in your browser; the file
+is never uploaded) and get every fault - missing or duplicate times, frozen values, spikes, unit changes, impossible
+OHLC bars, broken text, keys and totals that do not add up - each with its rows, why and what to check, plus a health
+score. Free 5 scans a day; unlimited and any size with the TILLA Scan plan ($10/month) or Builder, Pro, Max.
+
+## For AI agents (MCP)
+
+One address: `https://mcp.tillacrypto.com/mcp` (Claude, ChatGPT, Cursor or any MCP client), or `pip install tilla-mcp`.
+22 tools: `tilla_free_key` (a key at once), `tilla_inventory`, `tilla_latest`, `tilla_window`, `tilla_market`,
+`tilla_tick`, `tilla_search`, `tilla_coverage`, `tilla_export` ... and TILLA Scan for any data the agent gets:
+`tilla_scan` -> `tilla_scan_findings` -> `tilla_scan_validate` -> `tilla_scan_compare`.
 
 ## What's in here
 
 | Folder | What it is |
 |---|---|
-| [`starter/`](starter) | the starter package: the dashboard, a `.env` for your key and watchlist, and the full README |
+| [`starter/`](starter) | the starter package: `tilla.py` (download in any format, follow live, search, coverage), the dashboard, a `.env` for your key and watchlist, and the full README |
 | [`examples/`](examples) | a first call, coins and stocks side by side, a day of data in pandas, refilling missed bars |
 | [`postman/`](postman) | the API as a Postman collection |
 
