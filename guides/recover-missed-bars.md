@@ -72,7 +72,7 @@ export TILLA_API_KEY=tk_live_...
 python examples/recover_missed_bars.py
 ```
 
-Every plan holds all 133,784 datapoints; the free plan reaches back 30 days, paid plans further:
+Every plan holds all 133,616 datapoints; the free plan reaches back 30 days, paid plans further (Max: 6 years):
 https://tillacrypto.com/#pricing
 
 *Disclosure: I build TILLA. Questions: https://tillacrypto.com/contact*
