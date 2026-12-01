@@ -86,15 +86,23 @@ python tilla.py search btc                                                     f
 python tilla.py coverage --series eurusd_close                                 first and newest bar
 ```
 
-- **Where it lands - one file per cadence, like TILLA's own stores.** SQLite: `data\1min.db`, `5min.db`, `10min.db`,
-  `30min.db`, `hour.db`, `daily.db`, `weekly.db`, `monthly.db`, `quarterly.db`. Each holds every table of its cadence:
-  `raw_<cadence>` (every named series: FX, macro, rates, crypto, ETF flows ...), `node_<cadence>` (our Bitcoin node),
-  `stocks_<cadence>`, `coins_<cadence>`, `futures_5min`, `funding_hour`, `premium_hour` (one row per symbol per bar).
-  `--layout one` puts everything in `data\tilla.db`. CSV / Parquet: `data\<cadence>\<table>.csv | .parquet`.
-- **A date range is everything:** every named series, the node, and every stock / ETF, coin and future (200 symbols a
-  call; 1-minute and hourly bars for the 2,324 stocks & ETFs and 150 coins TILLA keeps at those cadences, daily bars
-  for all 12,927 and 524). Measured: one day of everything for Max, SQLite, 0.88 GB in 31 s. If your plan's daily row
-  limit is reached it stops cleanly; run the same command again later and it carries on.
+- **Where it lands.**
+  - **SQLite - one file per cadence, like TILLA's own stores:** `data\1min.db`, `5min.db`, `10min.db`, `30min.db`,
+    `hour.db`, `daily.db`, `weekly.db`, `monthly.db`, `quarterly.db`. Each holds every table of its cadence:
+    `raw_<cadence>` (every named series: FX, macro, rates, crypto, ETF flows ...), `node_<cadence>` (our Bitcoin
+    node), `stocks_<cadence>`, `coins_<cadence>`, `futures_5min`, `funding_hour`, `premium_hour` (one row per symbol
+    per bar). `--layout one` puts everything in `data\tilla.db`.
+  - **Parquet / CSV - one whole file per table per period, the layout DuckDB, pandas, Polars and Spark read as one
+    dataset:** `data\<cadence>\<table>\<period>.parquet` (or `.csv.gz`). Tables: `raw`, `node`, `stocks`, `coins`,
+    `futures`, `funding`, `premium`. Period: the UTC day on 1min / 5min / 10min / 30min / hour
+    (`data\1min\stocks\2026-11-30.parquet`), the month on daily (`data\daily\stocks\2026-11.parquet`), the year on
+    weekly / monthly / quarterly. A bar is in the period its close falls in (the 00:00 bar closes the day before).
+    Every file is whole - never pages, never appended.
+- **A date range is everything:** every named series, the node, and every stock / ETF, coin and future (1-minute and
+  hourly bars for the 2,324 stocks & ETFs and 150 coins TILLA keeps at those cadences, daily bars for all 12,927 and
+  524). Measured 2026-12-01: a week of everything for Max as Parquet, 102 files, 3.5 million rows, 53 s. If your
+  plan's daily row limit is reached it stops cleanly; run the same command again later and it carries on - a file
+  already whole is never asked again.
 - **Pro and Max with no range** download the ready monthly files: every table and every cadence, as Parquet, gzip CSV
   or SQLite. A broken download carries on where it stopped, and every file's size is checked.
 - **`follow`** fills everything since your newest bar INTO THE SAME FILES - every named series, the node, and every
@@ -103,10 +111,10 @@ python tilla.py coverage --series eurusd_close                                 f
     come every 5 minutes (minute and 5-minute bars), each hour (hourly bars) and at 03:02 UTC (day bars); every value
     TILLA corrects reaches your file within 10 minutes. Each tick's timing is kept in
     `data\follow.db`.
-  - Parquet / CSV: the box ticks every minute, and the files gain the settled bars each hour at two minutes past (a
-    row there is never rewritten, so each lane waits until its bars are final: minute lanes 3 minutes, our node two
-    bars, daily and slower two days). CSV rows are appended in the file's own column order; Parquet adds the next part
-    file of each table. Each table's newest bar is kept in `.tilla_follow.json`, so nothing is ever written twice.
+  - Parquet / CSV: the box ticks every minute; at two minutes past each hour today's files are written again, whole,
+    and a period that has become final is written its last time (final: a day 3 minutes after it closes, our node two
+    bars later, daily and slower two days after - late printers). A final file is never touched again. What each
+    file holds and when it was taken is kept in `data\.tilla_files.json`.
   - Ctrl-C stops it; run it again and it carries on from the newest bar.
 - Every time is UTC, and a bar labelled T covers (T-1, T].
 - The same calls from your own code:
@@ -130,8 +138,10 @@ raw = pd.read_sql('SELECT * FROM "raw_1min" ORDER BY timestamp', con)          #
 btc = pd.read_sql("SELECT * FROM coins_1min WHERE sym = 'BTCUSDT'", con)      # one row per symbol per bar
 aapl = pd.read_sql("SELECT * FROM stocks_1min WHERE sym = 'AAPL'", con)
 
-import glob                                                                   # Parquet: one table = its part files
-stocks = pd.concat(pd.read_parquet(f) for f in sorted(glob.glob("data/1min/stocks_1min*.parquet")))
+import duckdb                                                                 # Parquet / CSV: a table is its folder
+stocks = duckdb.sql("SELECT * FROM 'data/1min/stocks/*.parquet' WHERE sym = 'NVDA'").df()
+day = pd.read_parquet("data/1min/stocks/2026-11-30.parquet")                  # or one day
+fx = pd.read_csv("data/hour/raw/2026-11-30.csv.gz")                           # CSV: the same, gzip-compressed
 ```
 
 
