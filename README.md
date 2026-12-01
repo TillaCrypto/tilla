@@ -66,6 +66,7 @@ Every route: https://api.tillacrypto.com/openapi.json · A [Postman collection](
 | Plan | Price | History | Requests |
 |---|---|---|---|
 | Free | $0, no card | the last 30 days | 100 a minute |
+| TILLA Scan | $10 / month | the last 30 days (Free's data) + unlimited TILLA Scan | 100 a minute |
 | Builder | $49 / month | 1.2 years | 120 a minute |
 | Pro | $199 / month | 3 years, plus monthly download files | 300 a minute |
 | Max | $349 / month | 6 years - every bar since 2020-11-27 | no limit |
