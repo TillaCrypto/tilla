@@ -11,8 +11,8 @@
     python tilla.py download --format csv --only crypto --days ...   one part: crypto | stocks | fx | macro | node
     python tilla.py download --format parquet --markets AAPL,MSFT --cadence 1min,daily
     python tilla.py follow --out data                      resume to now, then tick with TILLA every minute
-    python tilla.py dashboard                              a live box every minute: every lane + your watchlist
-    python tilla.py dashboard --keep tilla.db              the box, and every bar kept in one file (resume, tick, heal)
+    python tilla.py follow --format parquet --out data     the same for Parquet (or csv) files
+    python tilla.py dashboard                              the same box as follow (with no key: a DEMO on the clock)
     python tilla.py search btc                             find any series or symbol
     python tilla.py coverage --series eurusd_close         first and newest bar of a series or symbol
 
@@ -33,10 +33,12 @@ HOW A DOWNLOAD IS MADE
     clipped and the API says so.
 
 FOLLOW
-    Fills everything since your last bar (the resume) INTO THE SAME CADENCE FILES, then asks /v1/<plan>/tick each
-    minute (and each lane's own boundary) and stores every closed bar. Each line printed says how many seconds after
-    the bar's close it reached you; every tick's timing is kept in data\\follow.db (tick_lag, late_fill). Corrections
-    TILLA makes later (/changes) are applied every 10 minutes. Ctrl-C stops it; run it again and it carries on.
+    Fills everything since your last bar (the resume - every lane, every stock, coin and future) INTO THE SAME
+    CADENCE FILES and prints how long it took, then asks /v1/<plan>/tick each minute and draws the box: every lane
+    owed at that minute, filled / owed, new, same, closed, notes, and how many seconds after the bar's close it reached
+    you. SQLite: every closed bar is stored as it lands, the market tables every 5 minutes / hour / day, corrections
+    (/changes) every 10 minutes; every tick's timing is kept in data\\follow.db. CSV / Parquet: settled bars are added
+    each hour (a row there is never rewritten). Ctrl-C stops it; run it again and it carries on.
 """
 import argparse
 import calendar
@@ -964,7 +966,7 @@ def _tick_box(lanes, got, prev):
         ly, ln = lk.split("/")
         if ly not in ("raw", "node"):
             continue
-        if L.get("bar"):
+        if L.get("bar") and ly == "raw":                 # node bars are released one bar late by design (R274): no lag
             lags[lk] = got - _t(L["bar"])
         if ly == "node" and not L.get("error") and not L.get("complete"):
             # our node folds BLOCKS: a window in which no block landed has no bar - nothing is owed, not a fault
