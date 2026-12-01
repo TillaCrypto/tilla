@@ -4,11 +4,11 @@ Everything TILLA offers, and how to use each part. This folder takes you from a 
 
 | File | What it is |
 |---|---|
-| `tilla_dashboard.py` | A live terminal dashboard. It can also keep a local copy of your data up to date. |
-| `.env` | Where your key and your watchlist go. |
-| `dashboard.jpg` | What the dashboard looks like. |
+| `tilla.py` | The one engine: `download` (any format, any days or months), `follow` (resume to now, then a live box every minute while every bar lands in your files), `search`, `coverage`, `plan`. |
+| `.env` | Where your key goes. |
+| `dashboard.jpg` | What the live box looks like. |
 
-You need Python 3.8 or newer, on Windows, macOS or Linux. Nothing to install: the dashboard uses the standard
+You need Python 3.8 or newer, on Windows, macOS or Linux. Nothing to install: `tilla.py` uses the standard
 library only.
 
 
@@ -52,29 +52,18 @@ Upgrade or manage your plan at https://tillacrypto.com (Data API).
 
 1. Get a free key at **https://tillacrypto.com**: Data API, then Get a free key. No card. Keys start with `tk_live_`.
 2. Open `.env` and paste the key after `TILLA_API_KEY=`.
-3. Run it:
+3. Download history, then keep it live:
 
 ```
-python tilla_dashboard.py
+python tilla.py download --format sqlite --days 2026-11-23..2026-11-29 --out data
+python tilla.py follow --out data
 ```
 
-A new box prints at every minute close. It shows each lane your key holds (Raw, Node), your watchlist of markets
-(Markets), how full each one is, what changed, and how many seconds after the close the data arrived. With no key
-it runs in demo mode so you can see the layout.
-
-
-## Your watchlist
-
-Coins and US stocks / ETFs come one bar per market per minute. Name yours in `.env` (up to 200 of each):
-
-```
-TILLA_COINS=btc,eth,sol,xrp,doge
-TILLA_STOCKS=SPY,QQQ,AAPL,NVDA,MSFT,TSLA
-```
-
-Those are the defaults. A coin is its ticker (`btc`) or its pair (`BTCUSDT`). Outside US market hours the stocks
-row reads "market closed". The dashboard asks each list at most four times a minute and stops the moment every
-market is in, so it runs all day inside a Free key's 10,000 requests.
+`follow` first resumes your files to now and prints how long that took. Then a box prints at every minute close:
+every lane you are owed at that minute (Raw, Node), filled / owed, new, same, closed, notes, and how many seconds
+after the bar's close it reached you. TILLA's base starts each tick 4 seconds after the close and writes it about half
+a second later, so about 4.5 s is the speed of the source itself. With no key, `python tilla.py dashboard` shows the
+box on the clock, marked DEMO.
 
 
 ## Download everything, then tick with TILLA (`tilla.py`)
@@ -90,7 +79,9 @@ python tilla.py download --format csv --days 2026-11-23..2026-11-29 --out data  
 python tilla.py download --format sqlite --only crypto --days ... --out data          one part: crypto | stocks | fx | macro | node
 python tilla.py download --format parquet --out data                           Pro / Max: every monthly file you hold
 python tilla.py download --format sqlite --markets AAPL,MSFT --days ... --out data   chosen symbols only
-python tilla.py follow --out data                                              resume to now, then a line every minute
+python tilla.py follow --out data                                              resume to now, then a box every minute
+python tilla.py follow --format parquet --out data                             the same for Parquet (or csv) files
+python tilla.py follow --once --out data                                       resume to now and stop
 python tilla.py search btc                                                     find any series or symbol
 python tilla.py coverage --series eurusd_close                                 first and newest bar
 ```
@@ -106,9 +97,17 @@ python tilla.py coverage --series eurusd_close                                 f
   limit is reached it stops cleanly; run the same command again later and it carries on.
 - **Pro and Max with no range** download the ready monthly files: every table and every cadence, as Parquet, gzip CSV
   or SQLite. A broken download carries on where it stopped, and every file's size is checked.
-- **`follow`** fills everything since your newest bar INTO THE SAME FILES, then stores every closed bar and prints how
-  many seconds after the bar's close it reached you (every tick's timing is kept in `data\follow.db`). Every 10
-  minutes it applies the values TILLA corrected. Ctrl-C stops it; run it again and it carries on.
+- **`follow`** fills everything since your newest bar INTO THE SAME FILES - every named series, the node, and every
+  stock, ETF, coin and future - and prints how long the resume took. Then it draws the box at every minute close.
+  - SQLite: every closed bar of the named lanes is written the minute it lands; the stock, coin and futures tables
+    come every 5 minutes (minute and 5-minute bars), each hour (hourly bars) and at 03:02 UTC (day bars); every value
+    TILLA corrects reaches your file within 10 minutes. Each tick's timing is kept in
+    `data\follow.db`.
+  - Parquet / CSV: the box ticks every minute, and the files gain the settled bars each hour at two minutes past (a
+    row there is never rewritten, so each lane waits until its bars are final: minute lanes 3 minutes, our node two
+    bars, daily and slower two days). CSV rows are appended in the file's own column order; Parquet adds the next part
+    file of each table. Each table's newest bar is kept in `.tilla_follow.json`, so nothing is ever written twice.
+  - Ctrl-C stops it; run it again and it carries on from the newest bar.
 - Every time is UTC, and a bar labelled T covers (T-1, T].
 - The same calls from your own code:
 
@@ -121,34 +120,19 @@ t.window("eurusd_close,ust_10y", lane="daily", start="2026-01-01")
 t.tick()                                      # everything that just closed
 ```
 
-## Keep your own copy
-
-```
-python tilla_dashboard.py --keep tilla.db
-```
-
-This one command keeps `tilla.db` (SQLite) complete and correct for as long as it runs:
-
-- **Resume.** It fills in everything since the file last stopped - every lane and your watchlist. A new file
-  starts one hour back.
-- **Tick.** It adds each new bar as it lands.
-- **Heal.** Every 10 minutes it fetches the values we corrected (`/changes`) and applies them, so a fix at the
-  source reaches your file too.
-
-Stop it whenever you like. Start it again with the same file and it carries on from where it was.
-
-Reading it with pandas:
+## Reading your files
 
 ```python
 import sqlite3, pandas as pd
 
-con = sqlite3.connect("tilla.db")
-raw = pd.read_sql("SELECT * FROM bars WHERE layer = 'raw' AND lane = '1min'", con)
-coins = pd.read_sql("SELECT * FROM bars WHERE layer = 'coins'", con)       # series like BTCUSDT_close
-wide = raw.pivot_table(index="bar", columns="series", values="value")
-```
+con = sqlite3.connect("data/1min.db")
+raw = pd.read_sql('SELECT * FROM "raw_1min" ORDER BY timestamp', con)          # every named series, one row a bar
+btc = pd.read_sql("SELECT * FROM coins_1min WHERE sym = 'BTCUSDT'", con)      # one row per symbol per bar
+aapl = pd.read_sql("SELECT * FROM stocks_1min WHERE sym = 'AAPL'", con)
 
-`bars` holds one row per value: layer (`raw`, `node`, `coins`, `stocks`), lane, bar, series, value.
+import glob                                                                   # Parquet: one table = its part files
+stocks = pd.concat(pd.read_parquet(f) for f in sorted(glob.glob("data/1min/stocks_1min*.parquet")))
+```
 
 
 ## The API

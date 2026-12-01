@@ -11,6 +11,8 @@
     python tilla.py download --format csv --only crypto --days ...   one part: crypto | stocks | fx | macro | node
     python tilla.py download --format parquet --markets AAPL,MSFT --cadence 1min,daily
     python tilla.py follow --out data                      resume to now, then tick with TILLA every minute
+    python tilla.py dashboard                              a live box every minute: every lane + your watchlist
+    python tilla.py dashboard --keep tilla.db              the box, and every bar kept in one file (resume, tick, heal)
     python tilla.py search btc                             find any series or symbol
     python tilla.py coverage --series eurusd_close         first and newest bar of a series or symbol
 
@@ -37,13 +39,16 @@ FOLLOW
     TILLA makes later (/changes) are applied every 10 minutes. Ctrl-C stops it; run it again and it carries on.
 """
 import argparse
+import calendar
 import csv
 import gzip
 import io
 import json
 import os
+import random
 import sqlite3
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -59,7 +64,8 @@ PARTS = {"crypto": ({"coins", "crypto", "futures", "funding", "premium"}, ("cryp
          "fx": ({"fx"}, ("forex_",)),
          "macro": ({"macro", "global"}, ("macro_", "universe_")),
          "node": ({"node", "blocks", "transactions", "cardano_epochs"}, ("block_",))}
-STEP = {"1min": 60, "5min": 300, "10min": 600, "30min": 1800, "hour": 3600}
+STEP = {"1min": 60, "5min": 300, "10min": 600, "30min": 1800, "hour": 3600, "daily": 86400, "weekly": 7 * 86400,
+        "monthly": 31 * 86400, "quarterly": 92 * 86400}   # monthly / quarterly: the longest such bar (a gap check)
 
 
 def _env_key():
@@ -303,7 +309,7 @@ def _dest(out, fmt, lane, table, part=None):
     return os.path.join(out, lane, table + ("" if part is None else "_part%03d" % part) + _ext(fmt))
 
 
-def _markets_all(t, a, out, window, want_c):
+def _markets_all(t, a, out, window, want_c, quiet=False, kinds=None):
     """Every symbol of every market kind over the window, 200 a call (the bars route's limit), paged by next_start,
     into the cadence files. A plan's daily row limit stops it cleanly; the same command later carries on (the batches
     already whole are kept in <out>\\.tilla_progress.json for this window). -> (bytes, files)"""
@@ -316,7 +322,7 @@ def _markets_all(t, a, out, window, want_c):
     except (OSError, ValueError):
         done = set()
     nbytes, nfiles = 0, 0
-    kinds = [k for k in KIND_LANES if not a.only or k in KIND_ONLY.get(a.only, set())]
+    kinds = kinds or [k for k in KIND_LANES if not a.only or k in KIND_ONLY.get(a.only, set())]
     for kind in kinds:
         for lane in KIND_LANES[kind]:
             if want_c and lane not in want_c:
@@ -365,18 +371,21 @@ def _markets_all(t, a, out, window, want_c):
                     raise
                 done.add(key)
                 json.dump({"window": sig, "done": sorted(done)}, open(prog_p, "w", encoding="utf-8"))
-            print("  %-12s %5d symbols%s  %.0f s" % (table, len(syms), "" if a.format == "parquet" else
+            if not quiet:
+                print("  %-12s %5d symbols%s  %.0f s" % (table, len(syms), "" if a.format == "parquet" else
                                                    ", %d rows" % rows_n, time.time() - t0), flush=True)
     return nbytes, nfiles
 
 
 def _append_rows(path, fmt, table, fields, rows):
     """Bars rows (timestamp, sym, fields...) added to a cadence file: SQLite table (one row per sym + bar) or a CSV
-    that grows (the header once). -> the file's size."""
+    that grows (the header once). -> the bytes this call added (R749: it returned the whole file's size, so a
+    download that appends 60 pages printed the file 60 times over - 14.98 GB for a 0.5 GB week)."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    before = os.path.getsize(path) if os.path.exists(path) else 0
     cols = ["timestamp", "sym"] + [f for f in fields if f not in ("timestamp", "sym")]
     if fmt == "sqlite":
-        con = sqlite3.connect(path)
+        con = sqlite3.connect(path, timeout=60)     # follow's hourly market update and its tick share these files
         con.execute('CREATE TABLE IF NOT EXISTS "%s" (%s, PRIMARY KEY (sym, timestamp))' % (
             table, ", ".join('"%s"%s' % (c, " TEXT" if c in ("timestamp", "sym") else " REAL") for c in cols)))
         con.executemany('INSERT OR REPLACE INTO "%s" VALUES (%s)' % (table, ",".join("?" * len(cols))), rows)
@@ -389,7 +398,7 @@ def _append_rows(path, fmt, table, fields, rows):
             if new:
                 w.writerow(cols)
             w.writerows(rows)
-    return os.path.getsize(path)
+    return os.path.getsize(path) - before
 
 
 def _month_end(m):
@@ -435,7 +444,7 @@ def _write_rows(path, fmt, table, fields, rows, key=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     # rows stream through (never a list): a 1-minute lane of a long plan is millions of rows x hundreds of series
     if fmt == "sqlite":
-        con = sqlite3.connect(path)
+        con = sqlite3.connect(path, timeout=60)     # follow's hourly market update and its tick share these files
         cols = (["timestamp"] if key else ["timestamp", "sym"]) + [f for f in fields if f not in ("timestamp", "sym")]
         con.execute('CREATE TABLE IF NOT EXISTS "%s" (%s, PRIMARY KEY (%s))' % (
             table, ", ".join('"%s"%s' % (c, " TEXT" if c in ("timestamp", "sym") else " REAL") for c in cols),
@@ -492,15 +501,185 @@ def _bars_all(t, markets, lane, kind, days):
 
 
 # -- following ------------------------------------------------------------------------------------------------------
+def _held_end(out):
+    """What each table of a CSV / Parquet folder holds -> ({table: newest label}, the download window's end). The
+    labels are kept in .tilla_follow.json by every resume; a table not named there holds the download's window
+    (.tilla_progress.json) - to its end, or to its end DAY on a daily / weekly / monthly / quarterly lane."""
+    held = {}
+    try:
+        held = json.load(open(os.path.join(out, ".tilla_follow.json"), encoding="utf-8")).get("held") or {}
+    except (OSError, ValueError):
+        pass
+    try:
+        w = (json.load(open(os.path.join(out, ".tilla_progress.json"), encoding="utf-8")).get("window") or "")
+        w = w.split("|")[-1]
+    except (OSError, ValueError):
+        w = ""
+    return held, (w if len(w) > 10 else (w + " 23:59:59" if w else None))
+
+
+_DATED = ("daily", "weekly", "monthly", "quarterly")
+
+
+def _settled(lane, layer):
+    """The newest label a CSV / Parquet file may take on this lane NOW. A row there is never rewritten, so only a
+    settled bar goes in: a raw intraday lane to 3 minutes ago (a value a venue prints a tick late has landed), a node
+    lane two bars back (the API holds a node bar one bar), daily and slower to two days ago (late printers, and the
+    stock day bars that land after the evening session)."""
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    if lane in _DATED:
+        return (now - timedelta(days=2)).strftime("%Y-%m-%d")
+    back = max(180, 2 * STEP.get(lane, 60)) if layer == "node" else 180
+    return (now - timedelta(seconds=back)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _after(label, lane):
+    """The first label after a held one: the next day on a date lane, the next second on a clock lane."""
+    if lane in _DATED or len(label) <= 10:
+        return (datetime.strptime(label[:10], "%Y-%m-%d") + timedelta(days=1)).strftime("%Y-%m-%d")
+    return (datetime.strptime(label[:19], "%Y-%m-%d %H:%M:%S") + timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _catch_up(t, a, quiet=False):
+    """CSV / Parquet: everything since the folder's newest bar, to the last closed minute, added to the same cadence
+    folders - CSV rows appended to each table's file, Parquet as the next part file of each table (a Parquet file is
+    never rewritten). Named lanes and every market. follow runs it at the start (the resume) and then once an hour,
+    so the files gain each closed hour; the box shows every minute as it lands. -> (bars, seconds)"""
+    out = os.path.abspath(a.out)
+    held, base = _held_end(out)
+    if not held and not base:
+        sys.exit("Nothing downloaded in %s yet - run `python tilla.py download --format %s --days ... --out %s` first"
+                 % (out, a.format, a.out))
+    t0, nbytes, nbars, tier = time.time(), 0, 0, t.tier
+
+    def start_of(table, lane):                       # (what the table holds, the first label to ask for)
+        h = held.get(table) or (base[:10] if lane in _DATED else base)
+        return h, _after(h, lane)
+    if not quiet:
+        print("FOLLOW  plan %s, %s files -> %s" % (tier, a.format.upper(), out), flush=True)
+    for layer, lanes in (t.inventory().get("lanes") or {}).items():
+        for lane in lanes:
+            table = "%s_%s" % (layer, lane)
+            h, since = start_of(table, lane)
+            held[table], end = h, _settled(lane, layer)
+            if since > end:                                          # nothing settled since: next time
+                continue
+            q = {"since": since, "end": end}
+            r = t._req("/v1/%s/resume/%s/%s" % (tier, layer, lane), dict(q, format="csv"), raw=True)
+            body = r.read()
+            if r.headers.get("Content-Encoding") == "gzip":
+                body = gzip.decompress(body)
+            lines = body.decode("utf-8").splitlines()
+            if len(lines) < 2:                                       # no bar closed on this lane since: nothing to add
+                continue
+            if a.format == "csv":
+                p = _dest(out, "csv", lane, table)
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                rd = list(csv.reader(lines))
+                if os.path.exists(p):
+                    with open(p, newline="", encoding="utf-8") as f:
+                        head = next(csv.reader(f), None) or rd[0]
+                    pos = {c: i for i, c in enumerate(rd[0])}
+                    lost = [c for c in rd[0] if c not in head]
+                    if lost:
+                        print("  %s: %d new column(s) not in your file (%s ...) - download again to get them" % (
+                            table, len(lost), ", ".join(lost[:3])), flush=True)
+                    body = [[r[pos[c]] if c in pos and pos[c] < len(r) else "" for c in head] for r in rd[1:]]
+                else:
+                    body = rd
+                with open(p, "a", newline="", encoding="utf-8") as f:   # CRLF rows, quoted like the API's own CSV
+                    w = csv.writer(f)
+                    w.writerows(body)
+                nbytes += sum(len(x) + 2 for x in lines[1:])
+            else:
+                folder = os.path.join(out, lane)
+                part = 1 + len([x for x in os.listdir(folder) if x.startswith(table + "_part")]) \
+                    if os.path.isdir(folder) else 0
+                rp = t._req("/v1/%s/resume/%s/%s" % (tier, layer, lane), dict(q, format="parquet"), raw=True,
+                            headers={"Accept-Encoding": "identity"})
+                nbytes += _save(rp, _dest(out, "parquet", lane, table, part))
+            nbars += len(lines) - 1
+            held[table] = next(csv.reader([lines[-1]]))[0]           # the newest label this table now holds
+            if not quiet:
+                print("  RESUME %-14s %6d bars to %s" % (table, len(lines) - 1, held[table][:16]), flush=True)
+    # every market table from ITS OWN newest label to its settled point (stock day bars land after the evening session)
+    for kind, klanes in KIND_LANES.items():
+        if a.only and kind not in KIND_ONLY.get(a.only, set()):
+            continue
+        for lane in klanes:
+            table = "%s_%s" % (kind, lane)
+            h, since = start_of(table, lane)
+            held[table], end = h, _settled(lane, "")
+            if since > end:
+                continue
+            nbytes += _markets_all(t, a, out, (since, end), {lane}, True, kinds=[kind])[0]
+            held[table] = end                                        # every bar to `end` is settled and was asked
+            if not quiet:
+                print("  RESUME %-14s to %s" % (table, end[:16]), flush=True)
+    json.dump({"held": held, "format": a.format}, open(os.path.join(out, ".tilla_follow.json"), "w", encoding="utf-8"),
+              indent=1)
+    if not quiet:
+        print(B_("RESUMED") + "  every lane and market in %s%.1f s%s, %.1f MB added (each to its settled bar)" % (
+            G, time.time() - t0, X, nbytes / 1e6), flush=True)
+    return nbars, time.time() - t0
+
+
+def _follow_files(t, a):
+    """follow for CSV / Parquet: the resume (every lane and market to now, into the same cadence folders), then the
+    box every minute as the bars land; on each hour the closed hour is added to the files (CSV rows appended, the
+    next Parquet part) - a Parquet file is written once, never rewritten."""
+    _catch_up(t, a)
+    if getattr(a, "once", False):
+        return
+    print(D + "Ticking from the next minute. The files gain each closed hour at :02. Ctrl-C to stop." + X, flush=True)
+    prev, n, clean, busy = {}, 0, 0, [False]
+
+    def hourly():
+        try:
+            bars, secs = _catch_up(t, a, quiet=True)
+            print(D + "  FILES  %s bars added in %.0f s" % (format(bars, ","), secs) + X, flush=True)
+        except (TillaError, OSError) as e:
+            print("  FILES  update failed: %s - the next hour carries it" % e, flush=True)
+        busy[0] = False
+    try:
+        while True:
+            now = time.time()
+            nxt = (int(now) // 60 + 1) * 60
+            time.sleep(max(0.0, nxt - now + 1.0))
+            drift_ms = int((time.time() - nxt - 1.0) * 1000)
+            at = datetime.fromtimestamp(nxt, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            try:
+                j = t.tick(at=at, wait=25)
+            except (TillaError, OSError) as e:
+                print("TICK %s  failed: %s - the next hourly file update carries it" % (at[11:16], e), flush=True)
+                continue
+            got = time.time()
+            lanes = j.get("lanes") or {k: v for k, v in j.items() if isinstance(v, dict) and "/" in k}
+            blocks, ok, raw_s, total_s = _tick_box(lanes, got, prev)
+            n += 1
+            clean = clean + 1 if ok else 0
+            if blocks:
+                draw(n, nxt, blocks, drift_ms, raw_s, total_s, clean, False)
+            if nxt % 3600 == 120 and not busy[0]:
+                busy[0] = True
+                threading.Thread(target=hourly, daemon=True).start()
+    except KeyboardInterrupt:
+        print("stopped - run `python tilla.py follow --format %s --out %s` again and it carries on" % (a.format, a.out))
+
+
 def follow(t, a):
-    """Resume to now, then tick with TILLA: every closed bar into the cadence files, the lag behind each bar printed."""
+    """Resume to now, then tick with TILLA: every closed bar into the cadence files, a box every minute with the lag
+    behind each bar's close."""
+    _term()
+    if a.format in ("csv", "parquet"):
+        return _follow_files(t, a)
     os.makedirs(a.out, exist_ok=True)
     # THE SAME FILES AS THE DOWNLOAD (R746, his word): each lane's bars go to <out>\<cadence>.db, table <layer>_<lane>
     # (raw_1min in 1min.db ...), so follow carries on from the newest bar a download left; its own records (meta,
     # tick_lag, late_fill) live in <out>\follow.db. --layout one = everything in <out>\tilla.db.
     one = getattr(a, "layout", "split") == "one"
     db_path = os.path.join(a.out, "tilla.db" if one else "follow.db")
-    db = sqlite3.connect(db_path)
+    db = sqlite3.connect(db_path, timeout=60)
     cons = {}
 
     def con(lk):
@@ -508,7 +687,7 @@ def follow(t, a):
             return db
         lane = lk.split("/")[-1]
         if lane not in cons:
-            cons[lane] = sqlite3.connect(os.path.join(a.out, lane + ".db"))
+            cons[lane] = sqlite3.connect(os.path.join(a.out, lane + ".db"), timeout=60)
         return cons[lane]
 
     def commit():
@@ -578,6 +757,10 @@ def follow(t, a):
                     continue
                 lk = "%s/%s" % (layer, lane)
                 last = newest(lk)
+                if last:     # R749: the last 10 bars again - a bar a tick wrote with values still pending (then the
+                    # follow stopped) gets them now; a stored value is never overwritten (put: COALESCE)
+                    last = datetime.fromtimestamp(_t(last) - max(10 * STEP[lane], 3600), timezone.utc).strftime(
+                        "%Y-%m-%d %H:%M:%S")
                 since = last or start or (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
                 n = pull(layer, lane, since)
                 print("  RESUME %s/%s  %d bars since %s" % (layer, lane, n, since[:16]), flush=True)
@@ -587,9 +770,58 @@ def follow(t, a):
                             if r[1] != "timestamp"]
                     recheck[(lk, top)] = [cols, -1, 0, False]
     recheck = {}                                     # (lane, bar) -> [series, empties allowed, tries, wait for a newer bar]
+    def resume_markets(quiet=False, only=None):
+        """Every stock / ETF, coin, future, funding and premium table this folder holds (only= those lanes), each
+        from its own newest bar to the last closed minute (a bar already held is written again, never twice)."""
+        tops = {}
+        for kind, klanes in KIND_LANES.items():
+            for lane in klanes:
+                if only and lane not in only:
+                    continue
+                p = db_path if one else os.path.join(a.out, lane + ".db")
+                if not os.path.exists(p):
+                    continue
+                c2 = sqlite3.connect(p, timeout=60)                  # its own connection: it also runs hourly, in a thread
+                try:
+                    v = c2.execute('SELECT max(timestamp) FROM "%s_%s"' % (kind, lane)).fetchone()[0]
+                except sqlite3.OperationalError:
+                    v = None
+                c2.close()
+                if v:
+                    tops[(kind, lane)] = v
+        if not tops:
+            return 0.0
+        t1 = time.time()
+        now_m = datetime.now(timezone.utc).replace(second=0, microsecond=0).strftime("%Y-%m-%d %H:%M:%S")
+        if not quiet:
+            commit()
+        ns = argparse.Namespace(**dict(vars(a), format="sqlite"))
+        for (kind, lane), top in sorted(tops.items()):               # each table from ITS OWN newest bar
+            if not quiet:
+                print("  RESUME %-13s since %s" % ("%s_%s" % (kind, lane), str(top)[:16]), flush=True)
+            _markets_all(t, ns, a.out, (top, now_m), {lane}, True, kinds=[kind])
+        return time.time() - t1
     t0 = time.time()
     resume()
-    print("RESUMED  every lane to now in %.1f s - ticking from the next minute" % (time.time() - t0), flush=True)
+    resume_markets()
+    print(B_("RESUMED") + "  every lane and market to now in %s%.1f s%s%s" % (
+        G, time.time() - t0, X, "" if getattr(a, "once", False) else " - a box every minute from the next one"),
+        flush=True)
+    if getattr(a, "once", False):
+        commit()
+        return
+    busy = [False]
+
+    def markets_update(lanes, say):
+        try:
+            s = resume_markets(quiet=True, only=lanes)
+            if say:
+                print(D + "  MARKETS  %s tables of every stock, coin and future to now in %.0f s" % (
+                    " + ".join(sorted(lanes)), s) + X, flush=True)
+        except (TillaError, OSError, sqlite3.Error) as e:
+            print("  MARKETS  update failed: %s - the next update carries it" % e, flush=True)
+        busy[0] = False
+    prev_box, n_box, clean = {}, 0, 0
     # a bar the tick answered with values still PENDING (a venue a tick late) or not yet written is asked again on the
     # next minutes - "the next ask of this bar gets it" (the API's own rule); what lands late is kept in late_fill
     db.execute("CREATE TABLE IF NOT EXISTS late_fill (at TEXT, lane TEXT, bar TEXT, landed INTEGER, "
@@ -604,6 +836,7 @@ def follow(t, a):
             now = time.time()
             nxt = (int(now) // 60 + 1) * 60
             time.sleep(max(0.0, nxt - now + 1.0))                     # one second after the minute closes
+            drift_ms = int((time.time() - nxt - 1.0) * 1000)
             at = datetime.fromtimestamp(nxt, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
             try:
                 if behind:
@@ -659,7 +892,27 @@ def follow(t, a):
                         recheck[(lk, bar)] = [ser, len(ser) - len(val) + sum(v is None for v in val) - pend, 0,
                                               not L.get("complete")]
             commit()
-            print("TICK %s  %s" % (at[11:], "  ".join(parts + late) or "nothing closed"), flush=True)
+            blocks, ok, raw_s, total_s = _tick_box(lanes, got, prev_box)
+            n_box += 1
+            clean = clean + 1 if ok else 0
+            if blocks:
+                draw(n_box, nxt, blocks, drift_ms, raw_s, total_s, clean, False)
+            extra = [p for p in parts if p.startswith("(")] + late       # refilled gaps, values that landed a tick late
+            if extra:
+                print(D + "  " + "  ".join(extra) + X, flush=True)
+            # 4. EVERY MARKET TABLE, on its own cadence, beside the tick (a thread): the minute and 5-minute tables every
+            # 5 minutes, the hour tables each hour at :02, the day tables at 03:02 UTC (the stock day bars land after
+            # the evening session) - inside even a Free key's 10,000 requests a day
+            due = set()
+            if nxt % 300 == 60:
+                due |= {"1min", "5min"}
+            if nxt % 3600 == 120:
+                due |= {"hour"}
+            if nxt % 86400 == 3 * 3600 + 120:
+                due |= {"daily"}
+            if due and not busy[0]:
+                busy[0] = True
+                threading.Thread(target=markets_update, args=(due, "hour" in due), daemon=True).start()
             if got - last_fix > 600:                                 # 3. CORRECTIONS every 10 minutes
                 try:
                     c = t.changes(since_fix)
@@ -683,13 +936,166 @@ def follow(t, a):
         print("stopped - run `python tilla.py follow` again and it carries on from the newest bar")
 
 
+# =====================================================================================================================
+# THE BOX - what follow (and dashboard) prints every tick: every lane your plan is owed at that boundary (Raw, Node) -
+# filled / owed, new, same, closed, notes - and how many seconds after the bar's close it reached you.
+# No key yet: `python tilla.py dashboard` shows the same box on the clock, marked DEMO.
+# =====================================================================================================================
+DASH_STEP = {"1min": 60, "5min": 300, "10min": 600, "15min": 900, "30min": 1800,
+             "hour": 3600, "1hour": 3600, "4hour": 14400, "8hour": 28800}
+G, Y, R, D, B, X = "\033[92m", "\033[93m", "\033[91m", "\033[2m", "\033[1m", "\033[0m"
+
+
+def _term():
+    os.system("")                                   # turns on colours in the Windows terminal
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")    # the box lines print on every Windows console
+    except Exception:                               # noqa: BLE001
+        pass
+
+
+def _tick_box(lanes, got, prev):
+    """One tick's answer (/v1/<plan>/tick) -> the box's blocks, whether every owed lane is whole, the raw 1min lag and
+    the slowest lag (seconds after each bar's close that it reached you). A value pending on its first tick is normal
+    (a venue that publishes a few seconds late) - named in Notes, it lands on the next ask and never turns the dot."""
+    blocks, lags, ok = {}, {}, True
+    for lk in sorted(lanes, key=lambda k: (k.split("/")[0] != "raw", DASH_STEP.get(k.split("/")[-1], 10 ** 9))):
+        L = lanes[lk]
+        ly, ln = lk.split("/")
+        if ly not in ("raw", "node"):
+            continue
+        if L.get("bar"):
+            lags[lk] = got - _t(L["bar"])
+        if ly == "node" and not L.get("error") and not L.get("complete"):
+            # our node folds BLOCKS: a window in which no block landed has no bar - nothing is owed, not a fault
+            blocks.setdefault(ly, []).append((ln, 0, 0, 0, 0, 0, "no new block"))
+            continue
+        if L.get("error") or not L.get("complete"):
+            ok = False
+            blocks.setdefault(ly, []).append((ln, 0, L.get("sold") or 0, 0, 0, 0, "not in yet"))
+            continue
+        vals, series, emp = L.get("values") or [], L.get("series") or [], L.get("empty") or {}
+        sold = L.get("sold") or len(series)
+        have = sum(1 for v in vals[:sold] if v is not None)
+        owed = max(sold - (emp.get("none") or 0), 1)
+        before = prev.get(lk) or {}
+        new = sum(1 for k, v in zip(series[:sold], vals[:sold]) if v is not None and before.get(k) != v)
+        prev[lk] = dict(zip(series, vals))
+        notes = ("%d pending" % emp["pending"]) if emp.get("pending") else ""
+        blocks.setdefault(ly, []).append((ln, min(have + (emp.get("closed") or 0) + (emp.get("pending") or 0), owed),
+                                          owed, new, have - new, emp.get("closed") or 0, notes))
+    out = [({"raw": "Raw", "node": "Node"}[k], blocks[k]) for k in ("raw", "node") if k in blocks]
+    slowest = max(lags.values()) if lags else 0.0
+    return out, ok, lags.get("raw/1min", slowest), slowest
+
+
+def colour(pct):
+    return G if pct >= 99.95 else (Y if pct >= 95 else R)
+
+
+def secs_colour(s):
+    return G if s <= 7 else (Y if s <= 12 else R)
+
+
+def _plain(s):
+    for code in (G, Y, R, D, B, X):
+        s = s.replace(code, "")
+    return s
+
+
+def row(cells, widths):
+    """One table row; a cell may carry colour, padding is measured on the visible text."""
+    out = []
+    for c, w in zip(cells, widths):
+        c = str(c)
+        vis = _plain(c)
+        if len(vis) > w - 2:
+            c = vis = vis[:w - 2]
+        out.append(" " + c + " " * (w - 1 - len(vis)))
+    return "│" + "│".join(out) + "│"
+
+
+def B_(s):
+    return B + s + X
+
+
+def draw(n, bar, blocks, drift_ms, raw_s, total_s, clean, demo):
+    """blocks: [('Raw'|'Node'|'Markets', [(lane, filled, owed, new, same, closed, notes)])]"""
+    W = [10, 13, 15, 9, 9, 10, 18]
+    rule = lambda l, m, r: l + m.join("─" * w for w in W) + r
+    out = ["", " " * 40 + B_("Tick %d" % n) + (Y + "   DEMO" + X if demo else ""),
+           "  " + time.strftime("%H:%M", time.gmtime(bar)), rule("┌", "┬", "┐")]
+    for bi, (name, lanes) in enumerate(blocks):
+        filled = sum(x[1] for x in lanes)
+        owed = sum(x[2] for x in lanes)
+        if owed:
+            pct = 100.0 * filled / owed
+            c = colour(pct)
+            side = ["  " + c + "●" + X, " " + c + ("100%" if pct >= 99.95 else "%.1f%%" % pct) + X]
+        else:                                               # nothing owed at this boundary (no new block): idle
+            side = ["  " + D + "●" + X, " " + D + "idle" + X]
+        out.append(row([name, "Lane", "Filled / owed", "New", "Same", "Closed", "Notes"], W))
+        lines = list(lanes) + [None] * max(0, 2 - len(lanes))
+        for i, ln in enumerate(lines):
+            first = side[i] if i < 2 else ""
+            if ln is None:
+                out.append(row([first, "", "", "", "", "", ""], W))
+            else:
+                lane, f, o, new, same, car, notes = ln
+                out.append(row([first, lane, "%s/%s" % (format(f, ","), format(o, ",")) if o else "-",
+                                format(new, ",") if o else "-", format(same, ",") if o else "-",
+                                format(car, ",") if o else "-", notes], W))
+        out.append(rule("├", "┼", "┤") if bi < len(blocks) - 1 else rule("└", "┴", "┘"))
+    streak = (G + "%d TICKS CLEAN" % clean + X) if clean else (R + "STREAK BROKEN" + X)
+    # THE LAG IS COUNTED FROM THE BAR'S CLOSE. TILLA's base starts its tick 4 s after the close (the sources have
+    # published by then) and writes the bar about half a second later, so ~4.5 s here is the base's own speed.
+    out.append("      %+dms drift  -  raw %s+%.1fs%s after the close  -  all %s+%.1fs%s  -  %s" % (
+        drift_ms, secs_colour(raw_s), raw_s, X, secs_colour(total_s), total_s, X, streak))
+    print(chr(10).join(out), flush=True)
+
+
+def _t(label):
+    """A bar label ('2026-10-28 12:05:00' or a bare date) as a unix time."""
+    s = str(label)[:19]
+    return calendar.timegm(time.strptime(s if len(s) > 10 else s + " 00:00:00", "%Y-%m-%d %H:%M:%S"))
+
+
+def demo():
+    """No key yet: the same box on the clock, marked DEMO, so you can see the layout (the numbers are a picture)."""
+    _term()
+    print(B_("TILLA") + "  DEMO - no key in .env yet. Get a free key at https://tillacrypto.com, paste it into .env,"
+          " and run this again.")
+    n, clean = 0, 0
+    B = int(time.time()) // 60 * 60
+    try:
+        while True:
+            B += 60
+            while time.time() < B + 1:
+                time.sleep(0.05)
+            n += 1
+            clean += 1
+            new = random.randint(150, 300)
+            raw = [("1min", 415, 415, new, 415 - new, 0, "")]
+            if B % 300 == 0:
+                raw.append(("5min", 3, 3, 3, 0, 0, ""))
+            blocks = [("Raw", raw)]
+            if B % 600 == 0:
+                blocks.append(("Node", [("10min", 0, 0, 0, 0, 0, "no new block")]))
+            draw(n, B, blocks, 0, 4.6, 4.6, clean, True)
+    except KeyboardInterrupt:
+        print("\nstopped.")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=("plan", "download", "follow", "search", "coverage"))
+    ap.add_argument("cmd", choices=("plan", "download", "follow", "dashboard", "search", "coverage"))
+    ap.add_argument("--keep", help="dashboard: keep every bar in this one SQLite file (= follow --layout one)")
+    ap.add_argument("--once", action="store_true", help="follow: resume to now, then stop (no ticking)")
     ap.add_argument("words", nargs="*")
     ap.add_argument("--key")
     ap.add_argument("--out", default="tilla_data")
-    ap.add_argument("--format", choices=sorted(FMT), default="parquet")
+    ap.add_argument("--format", choices=sorted(FMT), default=None,
+                    help="download: parquet (default) | csv | sqlite; follow: sqlite (default) | csv | parquet")
     ap.add_argument("--only", choices=sorted(PARTS))
     ap.add_argument("--months", help="2026-10,2026-11")
     ap.add_argument("--days", help="2026-11-20..2026-11-27 (or --start / --end)")
@@ -703,10 +1109,19 @@ def main(argv=None):
     ap.add_argument("--kind", choices=("stocks", "coins", "futures", "funding", "premium"))
     ap.add_argument("--series", help="for coverage")
     a = ap.parse_args(argv)
+    if a.format is None:
+        a.format = "sqlite" if a.cmd == "follow" else "parquet"
     if (a.start or a.end) and not a.days:                    # --start / --end = --days start..end (end: today)
         a.days = "%s..%s" % (a.start or a.end, a.end or datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     _LAYOUT[0] = a.layout
     t = Tilla(a.key)
+    if a.cmd == "dashboard":                                 # the same box as follow, into the same files
+        if not t.key:
+            return demo()
+        a.cmd, a.format = "follow", "sqlite"
+        if a.keep:                                           # --keep tilla.db: everything in that one file
+            a.out, a.layout = os.path.dirname(os.path.abspath(a.keep)), "one"
+            _LAYOUT[0] = "one"
     if a.cmd in ("plan", "download", "follow") and not t.key:
         sys.exit("No key: put TILLA_API_KEY=tk_live_... in .env (a free one at https://tillacrypto.com) or pass --key")
     try:

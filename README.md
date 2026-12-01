@@ -29,9 +29,10 @@ Site: https://tillacrypto.com · Docs: https://tillacrypto.com/#docs · Plans: h
 ```
 cd starter
 python tilla.py download --format sqlite --days 2026-11-23..2026-11-29 --out data   # a week of everything
-python tilla.py follow --out data                                                   # resume to now, then every minute
-python tilla_dashboard.py                                                           # a live terminal dashboard
+python tilla.py follow --out data                                                   # resume to now, then a live box every minute
 ```
+
+![The live box](starter/dashboard.jpg)
 
 The download lands like TILLA's own stores - one file per cadence (`data/1min.db`, `5min.db`, `hour.db`, `daily.db`
 ...), each holding every table of that cadence: the named series, our node, and every stock, ETF, coin and future.
@@ -89,7 +90,7 @@ One address: `https://mcp.tillacrypto.com/mcp` (Claude, ChatGPT, Cursor or any M
 
 | Folder | What it is |
 |---|---|
-| [`starter/`](starter) | the starter package: `tilla.py` (download in any format, follow live, search, coverage), the dashboard, a `.env` for your key and watchlist, and the full README |
+| [`starter/`](starter) | the starter package: `tilla.py`, one file (download in any format, follow live with the box, search, coverage), a `.env` for your key, and the full README |
 | [`examples/`](examples) | a first call, coins and stocks side by side, a day of data in pandas, refilling missed bars |
 | [`postman/`](postman) | the API as a Postman collection |
 
