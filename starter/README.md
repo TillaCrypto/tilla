@@ -100,7 +100,8 @@ python tilla.py coverage --series eurusd_close                                 f
     Every file is whole - never pages, never appended.
 - **A date range is everything:** every named series, the node, and every stock / ETF, coin and future (1-minute and
   hourly bars for the 2,324 stocks & ETFs and 150 coins TILLA keeps at those cadences, daily bars for all 12,927 and
-  524). Measured 2026-12-01: a week of everything for Max as Parquet, 102 files, 3.5 million rows, 53 s. If your
+  524). Measured 2026-12-01 through the public URL, four plans downloading at once: a week of everything (3.5 million
+  rows) in 70 s as SQLite, 82 s as Parquet, 67-110 s as CSV. Free's 5 million rows a day hold one format of a week. If your
   plan's daily row limit is reached it stops cleanly; run the same command again later and it carries on - a file
   already whole is never asked again.
 - **Pro and Max with no range** download the whole history as TILLA's ready monthly files, into

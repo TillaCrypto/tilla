@@ -284,9 +284,12 @@ def download(t, a):
                 nfiles += 1
                 print("  %-12s -> %s" % (table, os.path.relpath(p, out)), flush=True)
         # EVERY MARKET TOO (R746, his word: "a week of everything we offer"): every stock / ETF, coin, future, funding
-        # and premium symbol of the window, 200 symbols a call, into the same cadence files
+        # and premium symbol of the window into the same cadence files - R752: one whole-table file per day from
+        # /v1/<plan>/table (was 200 symbols a call, paged: a week took 4 minutes through the public URL)
         if days or months:
-            got = _markets_all(t, a, out, (since, end), want_c)
+            d0 = datetime.strptime(since[:10], "%Y-%m-%d").date()
+            d1 = datetime.strptime(end[:10], "%Y-%m-%d").date()
+            got = _markets_by_day(t, a, out, d0, d1, want_c)
             total += got[0]
             nfiles += got[1]
     if a.markets:
@@ -328,6 +331,44 @@ def _dest(out, fmt, lane, table, part=None):
     if fmt == "sqlite":
         return os.path.join(out, "tilla.db" if _LAYOUT[0] == "one" else lane + ".db")
     return os.path.join(out, lane, table + ("" if part is None else "_part%03d" % part) + _ext(fmt))
+
+
+def _markets_by_day(t, a, out, d0, d1, want_c):
+    """SQLite downloads (R752): every market table, period by period (the UTC day; the month on daily), as ONE
+    whole-table file from /v1/<plan>/table, written into the cadence file's <kind>_<lane> table (a bar already held is
+    written again, never twice). A plan's daily row limit stops it cleanly; the same command carries on (a day already
+    held is asked again and written over, exactly). -> (bytes, files)"""
+    nbytes = nfiles = 0
+    kinds = [k for k in KIND_LANES if not a.only or k in KIND_ONLY.get(a.only, set())]
+    for kind in kinds:
+        for lane in KIND_LANES[kind]:
+            if want_c and lane not in want_c:
+                continue
+            table, rows_n, t0 = "%s_%s" % (kind, lane), 0, time.time()
+            for p in _periods(lane, d0, d1):
+                try:
+                    r = t._req("/v1/%s/table/%s" % (t.tier, lane), {"kind": kind, "date": p, "format": "csv"}, raw=True)
+                    body = r.read()
+                except TillaError as e:
+                    if e.status == 429:
+                        print("  STOPPED at %s %s: your plan's daily limit is reached (%s). Run the same command "
+                              "again after 00:00 UTC - it carries on." % (table, p, e), flush=True)
+                        return nbytes, nfiles
+                    print("  %s %s: %s" % (table, p, e), flush=True)
+                    continue
+                if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                    body = gzip.decompress(body)
+                rd = list(csv.reader(io.StringIO(body.decode("utf-8"))))
+                if len(rd) < 2:
+                    continue
+                fields = rd[0][2:]
+                rows = [[x[0], x[1]] + [_num(v) for v in x[2:]] for x in rd[1:] if x]
+                nbytes += _append_rows(_dest(out, "sqlite", lane, table), "sqlite", table, fields, rows)
+                rows_n += len(rows)
+                nfiles += 1
+            print("  %-12s %5d day file(s)%s, %d rows  %.0f s" % (table, len(_periods(lane, d0, d1)),
+                  " (month)" if lane == "daily" else "", rows_n, time.time() - t0), flush=True)
+    return nbytes, nfiles
 
 
 def _markets_all(t, a, out, window, want_c, quiet=False, kinds=None):
