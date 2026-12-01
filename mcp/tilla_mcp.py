@@ -235,9 +235,11 @@ def tilla_about() -> dict:
     return {
         "product": "TILLA - market data on one clock",
         "what": "The sources' own values - 12,927 US stocks and ETFs, 524 coins, 78 coin futures, 68 FX pairs, "
-                "indices, commodities, rates, macro and spot ETF flows - and blocks from our own Bitcoin node. Every value sits on a UTC bar labelled "
-                "by the end of the period it covers; every bar is hashed as it lands.",
-        "covers": ["crypto spot and derivatives (funding, open interest, long/short, options)",
+                "indices, commodities, rates, macro and spot ETF flows - and blocks from our own Bitcoin node. Every value sits on a UTC bar: intraday "
+                "labelled by its close (bar T covers (T-1, T]), daily and slower by the date of the day or period it "
+                "covers (the per-coin daily table is still labelled by its close, being moved). Stock 1-minute and "
+                "hourly bars are IEX, stock daily bars SIP; index and commodity columns track their US ETFs.",
+        "covers": ["crypto spot and derivatives (funding, open interest, long/short, premium index)",
                    "equities and ETFs", "FX", "commodity and index proxies", "rates and macro",
                    "sentiment and flows", "our own Bitcoin node (every plan)"],
         "empty_values": "A closed market carries its last real print; an open market with no print, "
@@ -245,8 +247,9 @@ def tilla_about() -> dict:
         "get_a_free_key": SIGNUP_URL,
         "docs": "https://tillacrypto.com/#docs",
         "openapi": "https://api.tillacrypto.com/openapi.json",   # R603: the public address, never the hosted server's internal base
-        "tools": sorted(TOOL_ROUTES) + ["tilla_about", "tilla_free_key", "tilla_scan"],
-        "connect": "Any MCP client: https://mcp.tillacrypto.com/mcp?key=YOUR_KEY (or send X-API-Key). No key yet? Call tilla_free_key.",
+        "tools": sorted(f.__name__ for f in TOOLS),   # R753: all 22, from the one list that registers them
+        "connect": "Any MCP client: https://mcp.tillacrypto.com/mcp with your key as the X-API-Key header (a client "
+                   "that takes no headers: ?key=YOUR_KEY). No key yet? Call tilla_free_key.",
     }
 
 
@@ -398,9 +401,10 @@ def tilla_export(series: str | None = None, markets: str | None = None, lane: st
                  api_key: str | None = None) -> dict:
     """A DOWNLOADABLE SLICE: the exact link (and a curl command) that downloads `series` (named, e.g. 'eurusd_close')
     or `markets` (symbols, e.g. 'AAPL,MSFT' / 'btc' with kind=coins) on one `lane` from `start` to `end` as csv,
-    ndjson or parquet - inside the key's plan. The file comes straight from the API with the key in the X-API-Key
-    header; it is not passed through this chat. Whole months of everything as ready files: GET /v1/{tier}/files
-    (Pro and up). Needs a key (api_key or ?key=)."""
+    ndjson or parquet - inside the key's plan. `kind` (stocks|coins|futures|funding|premium) with NO `markets` and a
+    `start` day = that WHOLE table for that UTC day as ONE file (a month YYYY-MM on daily): GET /v1/{tier}/table.
+    The file comes straight from the API with the key in the X-API-Key header; it is not passed through this chat.
+    Whole months of everything as ready files: GET /v1/{tier}/files (Pro and up). Needs a key (api_key or ?key=)."""
     _use(api_key)
     miss = _need_key()
     if miss:
@@ -414,11 +418,22 @@ def tilla_export(series: str | None = None, markets: str | None = None, lane: st
     if markets:
         path = "/v1/%s/bars/%s" % (t, lane)
         q = {"markets": _names(markets), "kind": kind, "start": start, "end": end, "format": fmt}
+    elif kind and start:
+        if fmt == "ndjson":
+            return {"error": "bad_request", "message": "A whole-table file is parquet or csv."}
+        path = "/v1/%s/table/%s" % (t, lane)
+        q = {"kind": kind, "date": start[:7] if lane == "daily" else start[:10], "format": fmt}
     elif series:
-        path = "/v1/%s/export/%s/%s" % (t, layer, lane)
-        q = {"series": _names(series), "start": start, "end": end, "format": fmt}
+        # R749: bulk export is Pro and above - Free and Builder get the window route, which every plan has
+        if t in ("pro", "max", "enterprise"):
+            path = "/v1/%s/export/%s/%s" % (t, layer, lane)
+            q = {"series": _names(series), "start": start, "end": end, "format": fmt}
+        else:
+            path = "/v1/%s/%s/%s" % (t, layer, lane)
+            q = {"series": _names(series), "start": start, "end": end, "format": fmt, "limit": 50000}
     else:
-        return {"error": "bad_request", "message": "Give `series` (named) or `markets` (symbols)."}
+        return {"error": "bad_request", "message": "Give `series` (named), `markets` (symbols), or `kind` with a "
+                "`start` day for one whole table."}
     url = "https://api.tillacrypto.com" + path + "?" + _up.urlencode({k: v for k, v in q.items() if v})
     return {"url": url, "plan": t, "format": fmt,
             "curl": 'curl -H "X-API-Key: YOUR_KEY" -o tilla.%s "%s"' % ("csv" if fmt == "csv" else fmt, url),
@@ -534,7 +549,7 @@ def _public_url(u: str) -> bool:
     try:
         for fam, _t, _p, _c, sa in socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == "https" else 80)):
             ip = ipaddress.ip_address(sa[0])
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            if not _public_ip(ip):
                 return False
     except Exception:  # noqa: BLE001
         return False
@@ -551,7 +566,16 @@ def _private_peer(r) -> bool:
         ip = ipaddress.ip_address(peer[0])
     except Exception:  # noqa: BLE001 - no peer to read: refuse, never guess
         return True
-    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
+    return not _public_ip(ip)
+
+
+def _public_ip(ip) -> bool:
+    """R753: only a globally routable address may be fetched - is_global also refuses shared (100.64/10, Tailscale and
+    carrier networks), benchmarking and documentation ranges the old private / loopback / link-local list let pass.
+    An IPv4 address mapped into IPv6 is judged as itself."""
+    m = getattr(ip, "ipv4_mapped", None)
+    ip = m or ip
+    return ip.is_global and not ip.is_multicast
 
 
 def _scan_ticket() -> dict:
@@ -733,6 +757,57 @@ TOOLS = (tilla_about, tilla_status, tilla_tiers, tilla_inventory, tilla_window, 
          tilla_search, tilla_coverage, tilla_export, tilla_scan_findings, tilla_scan_validate, tilla_scan_compare)
 
 
+# ── every tool input, described (R753) - by name, or (tool, name) where one tool means something else ───────────
+PARAM_DOC = {
+    "api_key": "Your TILLA key (tk_live_...). Leave out if the connection already sends X-API-Key; no key yet: call "
+               "tilla_free_key and pass its key here.",
+    "series": "Comma-separated series names from tilla_inventory or tilla_search (e.g. 'eurusd_close,ust_10y'), or a "
+              "pattern such as 'eurusd_*' or '*_close'. At most 200.",
+    "layer": "'raw' (the sources' own values) or 'node' (our own Bitcoin node). Default raw.",
+    "lane": "The bar size: 1min, 5min, 10min, 30min, hour, daily, weekly, monthly or quarterly. Times are UTC; an "
+            "intraday bar labelled T covers (T-1, T].",
+    "start": "First bar, UTC, inclusive: 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM[:SS]'. Leave out for the newest bars.",
+    "end": "Last bar, UTC, inclusive: 'YYYY-MM-DD' or 'YYYY-MM-DD HH:MM[:SS]'. Leave out for up to now.",
+    "limit": "Most rows in one answer (window: up to 50000). When the answer says more=true, call again with "
+             "start = next_start.",
+    "period": "Instead of start/end: 1d 7d 30d 2m 3m 6m 1y 2y 3y all - capped at your plan's history.",
+    "markets": "Comma-separated market ids or symbols: 'eurusd,gbpusd' (with fields) or stock / coin symbols such as "
+               "'AAPL,MSFT' or 'BTCUSDT' (see tilla_markets / tilla_search).",
+    "fields": "With markets: which field of each, e.g. 'close' or 'open,close' -> eurusd_close, gbpusd_close.",
+    "market": "One market id from tilla_markets, e.g. 'btc', 'nvda', 'eurusd', 'gold'.",
+    "related": "true adds the connected markets (btc: its spot ETFs and the miners; a stock: its index and sector "
+               "ETFs).",
+    "tier": "Ignored (kept for older callers): every plan holds the same sample.",
+    "at": "The boundary to read, UTC 'YYYY-MM-DD HH:MM' (or 'HH:MM' for today). Default: the minute that just closed.",
+    "lanes": "Comma-separated lanes to include (e.g. '1min,hour'). Default: every lane that closed at that boundary.",
+    "since": "UTC 'YYYY-MM-DD HH:MM:SS': every repaired value after this moment. Pass the answer's `until` next time.",
+    "q": "What to find: a symbol, a name or a word - 'btc', 'AAPL', 'yield', 'etf', 'cpi'.",
+    "kind": "The per-market table: stocks, coins, futures (and, for exports, funding or premium).",
+    "fmt": "The file format: csv, ndjson or parquet. Default csv.",
+    "scan_id": "The scan_id a tilla_scan run returned (kept 1 hour).",
+    "scan_id_a": "The first scan_id (e.g. the file before a fix).",
+    "scan_id_b": "The second scan_id (e.g. the file after a fix).",
+    "check": "Only this check, e.g. 'gap', 'duplicate', 'frozen' (the names tilla_scan lists).",
+    "column": "Only findings on this column.",
+    "level": "'FAULT' (wrong data) or 'LOOK' (worth a look, may be fine).",
+    "offset": "Skip this many findings (paging); the answer names the next offset.",
+    "max_faults": "Pass only with at most this many faults. Default 0.",
+    "max_looks": "Pass only with at most this many looks. Leave out for no limit.",
+    "min_health_pct": "Pass only with a health score of at least this, 0-100, e.g. 95.",
+    "data": "The file's own text (CSV, TSV, JSON or NDJSON). Use url instead for a large or binary file.",
+    "url": "A public http(s) link to the file (CSV, TSV, JSON, Parquet, SQLite, .gz). Private and local addresses "
+           "are refused.",
+    "filename": "The file's name with its extension (e.g. 'prices.csv'), so the scan reads it in the right format.",
+    ("tilla_search", "limit"): "Most results. Default 25.",
+    ("tilla_scan_findings", "limit"): "Most findings in one answer. Default 50.",
+    ("tilla_market", "limit"): "Most bars. Default 500.",
+    ("tilla_export", "start"): "First day (or bar), UTC 'YYYY-MM-DD'; with kind and no markets: the one day (or "
+                               "month 'YYYY-MM' on daily) whose whole table you want.",
+    ("tilla_market", "layer"): "'raw', 'node' or 'all'. Default raw.",
+    ("tilla_coverage", "kind"): "With markets: stocks, coins or futures.",
+}
+
+
 # ── MCP registration - only when the server actually runs ─────────────────────
 TITLES = {
     "tilla_about": "About TILLA", "tilla_status": "Feed status", "tilla_tiers": "Plans and limits",
@@ -792,6 +867,13 @@ def build(hosted: bool = False):
         mcp.tool(title=TITLES[fn.__name__],
                  annotations=ToolAnnotations(title=TITLES[fn.__name__], readOnlyHint=ro, destructiveHint=False,
                                              idempotentHint=ro, openWorldHint=True))(_flag_errors(fn))
+    # R753 (the final audit: "the tool inputs carry titles only"): every input of every tool is described in its
+    # schema, so an agent knows each argument without reading the docstring
+    for t in mcp._tool_manager.list_tools():
+        for p, v in ((t.parameters or {}).get("properties") or {}).items():
+            d = PARAM_DOC.get((t.name, p)) or PARAM_DOC.get(p)
+            if d:
+                v["description"] = d
 
     @mcp.resource("tilla://about")
     def about_resource() -> str:
