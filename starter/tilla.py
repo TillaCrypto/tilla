@@ -305,6 +305,18 @@ KIND_ONLY = {"crypto": {"coins", "futures", "funding", "premium"}, "stocks": {"s
 _LAYOUT = ["split"]                                          # set by --layout (main)
 
 
+def _next_part(folder, table, first):
+    """The next free part number of a table's Parquet files: the highest one + 1 - never a count of them (R749: with a
+    gap in the numbers a count names a file that exists, and it would be overwritten)."""
+    nums = []
+    if os.path.isdir(folder):
+        for f in os.listdir(folder):
+            mid = f[len(table) + 5:-8] if f.startswith(table + "_part") and f.endswith(".parquet") else ""
+            if mid.isdigit():
+                nums.append(int(mid))
+    return max(nums) + 1 if nums else first
+
+
 def _dest(out, fmt, lane, table, part=None):
     if fmt == "sqlite":
         return os.path.join(out, "tilla.db" if _LAYOUT[0] == "one" else lane + ".db")
@@ -320,9 +332,14 @@ def _markets_all(t, a, out, window, want_c, quiet=False, kinds=None):
     sig = "%s|%s|%s" % (a.format, start, end)
     try:
         prog = json.load(open(prog_p, encoding="utf-8"))
-        done = set(prog.get("done", [])) if prog.get("window") == sig else set()
+        same = prog.get("window") == sig
+        done = set(prog.get("done", [])) if same else set()
+        partial = dict(prog.get("partial") or {}) if same else {}  # R749: a batch cut mid-paging carries on at its page
     except (OSError, ValueError):
-        done = set()
+        done, partial = set(), {}
+
+    def save():
+        json.dump({"window": sig, "done": sorted(done), "partial": partial}, open(prog_p, "w", encoding="utf-8"))
     nbytes, nfiles = 0, 0
     kinds = kinds or [k for k in KIND_LANES if not a.only or k in KIND_ONLY.get(a.only, set())]
     for kind in kinds:
@@ -332,47 +349,53 @@ def _markets_all(t, a, out, window, want_c, quiet=False, kinds=None):
             # the lane's OWN markets (1min / hour = the 2,324 stocks & ETFs and 150 coins; daily = every market)
             syms = t._req("/v1/markets", {"symbols": kind, "lane": lane}).get("symbols") or []
             table, rows_n, t0 = "%s_%s" % (kind, lane), 0, time.time()
-            part = len([f for f in os.listdir(os.path.join(out, lane))
-                        if f.startswith(table + "_part")]) if a.format == "parquet" and os.path.isdir(
-                os.path.join(out, lane)) else 0
+            part = _next_part(os.path.join(out, lane), table, 0)
             for i in range(0, len(syms), 200):
                 key = "%s|%s|%d" % (kind, lane, i)
                 if key in done:
                     continue
-                batch, s = ",".join(syms[i:i + 200]), start
+                batch, s = ",".join(syms[i:i + 200]), partial.get(key, start)
                 try:
                     while True:
-                        if a.format == "parquet":
-                            r = t._req("/v1/%s/bars/%s" % (t.tier, lane), {"markets": batch, "kind": kind, "start": s,
-                                       "end": end, "limit": 50000, "format": "parquet"}, raw=True,
-                                       headers={"Accept-Encoding": "identity"})
-                            more, nxt = r.headers.get("X-More") in ("1", "true"), r.headers.get("X-Next-Start")
-                            nbytes += _save(r, _dest(out, "parquet", lane, table, part))
-                            part += 1
-                            nfiles += 1
-                        else:
-                            j = t.bars(batch, lane, kind, s, end, limit=50000)
-                            data = j.get("data") or []
-                            if data:
-                                p = _dest(out, a.format, lane, table)
-                                nbytes += _append_rows(p, a.format, table, j.get("fields") or [], data)
-                                rows_n += len(data)
-                            more, nxt = j.get("more"), j.get("next_start")
+                        try:
+                            if a.format == "parquet":
+                                r = t._req("/v1/%s/bars/%s" % (t.tier, lane), {"markets": batch, "kind": kind,
+                                           "start": s, "end": end, "limit": 50000, "format": "parquet"}, raw=True,
+                                           headers={"Accept-Encoding": "identity"})
+                                more, nxt = r.headers.get("X-More") in ("1", "true"), r.headers.get("X-Next-Start")
+                                nbytes += _save(r, _dest(out, "parquet", lane, table, part))
+                                part += 1
+                                nfiles += 1
+                            else:
+                                j = t.bars(batch, lane, kind, s, end, limit=50000)
+                                data = j.get("data") or []
+                                if data:
+                                    p = _dest(out, a.format, lane, table)
+                                    nbytes += _append_rows(p, a.format, table, j.get("fields") or [], data)
+                                    rows_n += len(data)
+                                more, nxt = j.get("more"), j.get("next_start")
+                        except TillaError as e:
+                            if e.status == 429 and " day" not in str(e).lower():   # the minute budget: wait it out
+                                time.sleep(61)
+                                continue
+                            raise
                         if not more or not nxt:
                             break
-                        s = nxt
+                        s = partial[key] = nxt                       # this page is in: a stop carries on after it
+                        save()
                 except TillaError as e:
                     if e.status == 429:
                         print("  STOPPED at %s %s: your plan's daily limit is reached (%s). Run the same command "
                               "again after 00:00 UTC - it carries on from here." % (kind, lane, e), flush=True)
-                        json.dump({"window": sig, "done": sorted(done)}, open(prog_p, "w", encoding="utf-8"))
+                        save()
                         return nbytes, nfiles
                     if e.status in (400, 404):                 # one refused batch: say so, carry on with the next
                         print("  %s %s symbols %d-%d: %s" % (kind, lane, i + 1, i + 200, e), flush=True)
                         continue
                     raise
                 done.add(key)
-                json.dump({"window": sig, "done": sorted(done)}, open(prog_p, "w", encoding="utf-8"))
+                partial.pop(key, None)
+                save()
             if not quiet:
                 print("  %-12s %5d symbols%s  %.0f s" % (table, len(syms), "" if a.format == "parquet" else
                                                    ", %d rows" % rows_n, time.time() - t0), flush=True)
@@ -595,8 +618,7 @@ def _catch_up(t, a, quiet=False):
                 nbytes += sum(len(x) + 2 for x in lines[1:])
             else:
                 folder = os.path.join(out, lane)
-                part = 1 + len([x for x in os.listdir(folder) if x.startswith(table + "_part")]) \
-                    if os.path.isdir(folder) else 0
+                part = _next_part(folder, table, 1)              # part 0 is the download's own <table>.parquet
                 rp = t._req("/v1/%s/resume/%s/%s" % (tier, layer, lane), dict(q, format="parquet"), raw=True,
                             headers={"Accept-Encoding": "identity"})
                 nbytes += _save(rp, _dest(out, "parquet", lane, table, part))
