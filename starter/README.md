@@ -103,8 +103,11 @@ python tilla.py coverage --series eurusd_close                                 f
   524). Measured 2026-12-01: a week of everything for Max as Parquet, 102 files, 3.5 million rows, 53 s. If your
   plan's daily row limit is reached it stops cleanly; run the same command again later and it carries on - a file
   already whole is never asked again.
-- **Pro and Max with no range** download the ready monthly files: every table and every cadence, as Parquet, gzip CSV
-  or SQLite. A broken download carries on where it stopped, and every file's size is checked.
+- **Pro and Max with no range** download the whole history as TILLA's ready monthly files, into
+  `data\archive\<cadence>\<YYYY-MM>\<name>.parquet` (or `.csv.gz` / `.db`): one file per name - stocks, coins,
+  futures, funding, premium, fx, crypto, macro, global, node, blocks - per cadence per month. A broken download
+  carries on where it stopped, and every file's size is checked. For the newest days and live ticking, add a
+  `--days` download and `follow` beside it.
 - **`follow`** fills everything since your newest bar INTO THE SAME FILES - every named series, the node, and every
   stock, ETF, coin and future - and prints how long the resume took. Then it draws the box at every minute close.
   - SQLite: every closed bar of the named lanes is written the minute it lands; the stock, coin and futures tables

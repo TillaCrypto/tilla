@@ -31,8 +31,9 @@ HOW A DOWNLOAD IS MADE
     named lanes by the resume stream, every market table by /v1/<plan>/table/<lane>?kind=...&date=... (every symbol of
     the lane's own markets: 1min / hour = the 2,324 stocks & ETFs and 150 coins TILLA keeps at those cadences; daily =
     every market). If the plan's daily row limit is reached it stops cleanly; the same command later carries on.
-    Pro and Max with no range: the ready monthly files (Parquet, gzip CSV or SQLite), straight from /v1/<plan>/files,
-    resumed if a download breaks, every file's size checked.
+    Pro and Max with no range: the whole history as the ready monthly files (Parquet, gzip CSV or SQLite), straight
+    from /v1/<plan>/files into <out>\\archive\\<cadence>\\<YYYY-MM>\\<name>.<ext>, resumed if a download breaks, every
+    file's size checked.
     Every timestamp is UTC; a bar labelled T covers (T-1, T]. Your plan's history is the floor: a start before it is
     clipped and the API says so.
 
@@ -225,7 +226,9 @@ def download(t, a):
                and (not only or f["name"] in only[0]) and (not months or f["month"] in months)]
         print("FILES %d of %d listed, %.1f GB" % (len(sel), lst["files"], sum(f["bytes"] for f in sel) / 1e9))
         for f in sel:
-            p = os.path.join(out, a.format, f["cadence"], f["month"], f["name"] + ext)
+            # THE MONTHLY ARCHIVE (R751): TILLA's ready month files as they are built - one file per name (stocks,
+            # coins, fx, crypto, macro, node ...) per cadence per month - under <out>\archive, beside the day files
+            p = os.path.join(out, "archive", f["cadence"], f["month"], f["name"] + ext)
             if os.path.exists(p) and os.path.getsize(p) == f["bytes"]:
                 continue                                     # already here, whole: a re-run carries on
             r = t._req(urllib.parse.urlparse(f["url"]).path, raw=True,
