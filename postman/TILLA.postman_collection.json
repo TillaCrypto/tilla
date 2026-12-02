@@ -2,7 +2,7 @@
   "info": {
     "name": "TILLA - market data on one clock",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "description": "# TILLA - market data on one clock\n\nCrypto, US stocks, FX, rates, macro, every BTC/ETH spot ETF fund and our own Bitcoin node on one UTC clock, 1-minute to quarterly, - 133,616 datapoints (12,927 US stocks and ETFs, 524 coins, 78 coin futures, 68 FX pairs, rates, macro).\n\n## Start in 30 seconds\n1. Get a free key (no card): https://tillacrypto.com - or run **1. Start here > Get a free key**.\n2. Open this collection's **Variables** tab and paste your key into `apiKey`.\n3. Run **Is the API live?**, then anything in **2. Market data**.\n\n`tier` is your plan (free, builder, pro, max). Every plan holds every datapoint; paid plans reach further back: https://tillacrypto.com/pricing\n\nDocs: https://tillacrypto.com/docs \u00b7 AI agents (MCP): https://tillacrypto.com/mcp \u00b7 Support: support@tillacrypto.com"
+    "description": "# TILLA - market data on one clock\n\nCrypto, US stocks, FX, rates, macro, every BTC/ETH spot ETF fund and our own Bitcoin node on one UTC clock, 1-minute to quarterly, - 133,616 datapoints (12,927 US stocks and ETFs, 524 coins, 78 coin futures, 68 FX pairs, rates, macro).\n\n## Start in 30 seconds\n1. Get a free key (no card): https://tillacrypto.com - or run **1. Start here > Get a free key**.\n2. Open this collection's **Variables** tab and paste your key into `apiKey`.\n3. Run **Is the API live?**, then anything in **2. Market data**.\n\n`tier` is your plan (free, builder, pro, max). Every plan holds every datapoint; paid plans reach further back: https://tillacrypto.com/pricing\n\nDocs: https://tillacrypto.com/docs · AI agents (MCP): https://tillacrypto.com/mcp · Support: support@tillacrypto.com"
   },
   "auth": {
     "type": "apikey",
@@ -190,6 +190,82 @@
               ]
             },
             "description": "One free key per address per day. Paste the key into the collection's apiKey variable. For a key tied to an account, sign up at https://tillacrypto.com.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Free sample - one whole day (no key)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/sample/day",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "sample",
+                "day"
+              ]
+            },
+            "description": "One whole UTC day of every raw and node raw table, no key needed.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "Find any series or symbol (search)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/search?q=nvda",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "nvda"
+                }
+              ]
+            },
+            "description": "Search series, symbols, fields, sources and cadences. Each answer carries the call to read it.",
+            "auth": {
+              "type": "noauth"
+            }
+          }
+        },
+        {
+          "name": "How far back a series goes (coverage)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/coverage?series=eurusd_close",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "coverage"
+              ],
+              "query": [
+                {
+                  "key": "series",
+                  "value": "eurusd_close"
+                }
+              ]
+            },
+            "description": "First and last bar per lane, and where each plan starts.",
             "auth": {
               "type": "noauth"
             }
@@ -541,6 +617,28 @@
               ]
             },
             "description": "Every call your plan can make, with ready URLs."
+          }
+        },
+        {
+          "name": "Download files I can take (Pro / Max)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/v1/{{tier}}/files",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "{{tier}}",
+                "files"
+              ]
+            },
+            "description": "The SQLite / Parquet / CSV download files your plan holds, by cadence and month.",
+            "auth": {
+              "type": "noauth"
+            }
           }
         }
       ]
