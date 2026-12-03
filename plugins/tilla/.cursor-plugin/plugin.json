@@ -1,0 +1,15 @@
+{
+  "name": "tilla",
+  "displayName": "TILLA",
+  "version": "2.2.0",
+  "description": "Market data for AI agents: US stocks, coins, futures, FX, rates, macro, spot ETF flows and our own Bitcoin node on one UTC clock - six years, 133,616 datapoints - plus TILLA Scan.",
+  "author": {
+    "name": "TILLA",
+    "email": "support@tillacrypto.com"
+  },
+  "homepage": "https://tillacrypto.com",
+  "repository": "https://github.com/TillaCrypto/tilla",
+  "license": "MIT",
+  "keywords": ["market-data", "finance", "crypto", "stocks", "forex", "macro", "etf", "bitcoin", "mcp"],
+  "logo": "assets/logo.png"
+}
