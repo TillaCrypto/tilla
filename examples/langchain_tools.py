@@ -35,5 +35,6 @@ def tilla_history(series: str, lane: str = "hour", limit: int = 48) -> dict:
 TILLA_TOOLS = [tilla_latest, tilla_history]
 
 if __name__ == "__main__":
-    print(tilla_latest.invoke({"category": "crypto"}))
+    print(tilla_latest.invoke({"markets": "btc,eth,sol", "kind": "coins"}))
+    print(tilla_latest.invoke({"markets": "NVDA,AAPL,SPY", "kind": "stocks"}))
     print(tilla_history.invoke({"series": "eurusd_close,gold_close", "lane": "hour", "limit": 3}))
