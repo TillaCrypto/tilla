@@ -1,0 +1,18 @@
+{
+  "name": "tillacrypto",
+  "owner": {
+    "name": "TILLA",
+    "email": "support@tillacrypto.com"
+  },
+  "metadata": {
+    "description": "TILLA: aligned market data for quants and AI, on one clock.",
+    "version": "2.2.0"
+  },
+  "plugins": [
+    {
+      "name": "tilla",
+      "source": "./plugins/tilla",
+      "description": "Market data for AI agents: US stocks, coins, futures, FX, rates, macro, spot ETF flows and our own Bitcoin node on one UTC clock - six years, 133,616 datapoints - plus TILLA Scan."
+    }
+  ]
+}
