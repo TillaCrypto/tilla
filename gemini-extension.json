@@ -1,6 +1,6 @@
 {
   "name": "tilla",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Market data on one clock for AI agents: 133,616 datapoints - US stocks, coins, futures, FX, rates, macro, BTC and ETH spot ETF flows and our own Bitcoin node, six years of history - plus TILLA Scan for any data set. Free key in one call.",
   "mcpServers": {
     "tilla": {

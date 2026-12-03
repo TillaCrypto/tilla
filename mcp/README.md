@@ -80,11 +80,11 @@ also takes `api_key`, so a key from `tilla_free_key` works in the same chat in a
 | `tilla_status` | no | The newest 1-minute bar and the tiers served | `GET /v1/status` |
 | `tilla_tiers` | no | The public plans: price, history cap, limits, size | `GET /v1/tiers` |
 | `tilla_inventory` | yes | Exactly which series the key holds, per layer and lane (call this first) | `GET /v1/inventory` |
-| `tilla_latest` | yes | The newest bar of named series on one lane | `GET /v1/<tier>/<layer>/<lane>` |
-| `tilla_window` | yes | A range of bars; page with `next_start` while `more` is true | `GET /v1/<tier>/<layer>/<lane>` |
+| `tilla_latest` | yes | The newest bar of named series, or of stocks / coins / futures by symbol (`markets='NVDA,AAPL'`, `kind='stocks'`) | `GET /v1/<tier>/<layer>/<lane>` or `/bars/<lane>` |
+| `tilla_window` | yes | A range of bars; prices of stocks, ETFs, coins and futures by symbol with `markets` + `kind`; page with `next_start` while `more` is true | `GET /v1/<tier>/<layer>/<lane>` or `/bars/<lane>` |
 | `tilla_usage` | yes | The key's plan and budget right now | `GET /v1/usage` |
 | `tilla_markets` | no | Every market, its category and related markets | `GET /v1/markets` |
-| `tilla_market` | yes | One market (and optionally its related ones) on one clock | `GET /v1/<tier>/market/<id>` |
+| `tilla_market` | yes | One market (and optionally its related ones) on one clock, with its price bars | `GET /v1/<tier>/market/<id>` + `/bars/<lane>` |
 | `tilla_sample` | no | The free sample: one whole day of every table, and one tick | `GET /v1/sample/day` |
 | `tilla_health` | no | The newest bar of every lane - is the data current | `GET /v1/health` |
 | `tilla_docs` | no | The whole API manual in one call | `GET /llms-full.txt` + `GET /v1` |

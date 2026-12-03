@@ -37,11 +37,14 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
+from datetime import datetime, timedelta, timezone
 
 import httpx
 
+VERSION = "2.2.0"   # R762: the server's own version (serverInfo said the framework's 1.30.0); = PyPI tilla-mcp
 API_BASE = os.environ.get("TILLA_API_BASE", "https://api.tillacrypto.com").rstrip("/")
 API_KEY = os.environ.get("TILLA_API_KEY", "").strip()
 SIGNUP_URL = "https://tillacrypto.com"
@@ -61,8 +64,12 @@ TOOL_ROUTES = {
 INSTRUCTIONS = (
     "TILLA serves 133,616 datapoints of raw market data and its own Bitcoin node on one UTC "
     "clock. Call `tilla_docs` to read the whole manual (every call and plan) in one go. `tilla_tick` returns every series the key holds for the minute just closed in one call, and `tilla_changes` every repaired cell. Use `tilla_status` to check the feed is live and `tilla_tiers` to see the plans. "
-    "With a key: call `tilla_inventory` FIRST to get the exact series names the key holds "
-    "(never invent a name), then `tilla_latest` for the newest bar or `tilla_window` for a "
+    "PRICES OF STOCKS, ETFs, COINS AND FUTURES are bars by symbol: `tilla_latest(markets='NVDA,AAPL', "
+    "kind='stocks')`, `tilla_window(markets='btc,eth', kind='coins', lane='hour', period='7d')`; kind = stocks | "
+    "coins | futures (open interest, long/short) | funding | premium; `tilla_market('nvda')` gives a market's bars "
+    "and its named series together. "
+    "Named series (FX, rates, macro, ETF flows, the node): call `tilla_inventory` or `tilla_search` FIRST to get the "
+    "exact names (never invent a name), then `tilla_latest` for the newest bar or `tilla_window` for a "
     "range (page with the returned `next_start` while `more` is true). For a whole market at once - "
     "every BTC series plus its ETFs and miners, or one stock, pair or commodity - call `tilla_markets` "
     "for the ids and `tilla_market` with one. `tilla_usage` shows "
@@ -122,7 +129,7 @@ def _key() -> str:
 
 
 def _headers(auth: bool) -> dict:
-    h = {"Accept": "application/json", "User-Agent": "tilla-mcp/2.1"}
+    h = {"Accept": "application/json", "User-Agent": "tilla-mcp/" + VERSION}
     k = _key()
     if auth and k:
         h["X-API-Key"] = k
@@ -271,15 +278,101 @@ def tilla_inventory(layer: str | None = None, lane: str | None = None, api_key: 
     return _need_key() or _get("/v1/inventory", auth=True, params={"layer": layer, "lane": lane})
 
 
+# ── bars by symbol (R762): stocks / ETFs, coins, futures, funding, premium live in per-symbol tables (/v1/<tier>/bars)
+BAR_KINDS = ("stocks", "coins", "futures", "funding", "premium")
+_MKT = {"at": 0.0, "by": {}}
+BARS_HINT = (" - in this MCP, prices of stocks, ETFs, coins and futures are bars by symbol: tilla_latest(markets='NVDA', "
+             "kind='stocks') or tilla_window(markets='btc', kind='coins', lane='hour'); named series: tilla_search.")
+
+
+def _market_map() -> dict:
+    """id -> its /v1/markets row (asked once per 10 minutes): which bars table (kind, symbol, lanes) a market lives in."""
+    if not _MKT["by"] or time.time() - _MKT["at"] > 600:
+        m = _get("/v1/markets", auth=False)
+        rows = m.get("markets") if isinstance(m, dict) else None
+        if isinstance(rows, list):
+            _MKT.update(at=time.time(), by={str(r.get("id")).lower(): r for r in rows if r.get("id")})
+    return _MKT["by"]
+
+
+def _bar_target(word: str, kind: str | None) -> tuple:
+    """(kind or None, symbol) for one asked market: a market of the map answers with its own bars table (btc -> the
+    coin BTCUSDT, never the same-ticker fund), a crypto market asked as futures / funding / premium -> <coin>USDT,
+    anything else goes to the API as written (it looks in stocks, then coins, then futures)."""
+    w = str(word).strip()
+    r = _market_map().get(w.lower()) or {}
+    b = r.get("bars") or {}
+    if b and (not kind or kind == b.get("kind")):
+        return b.get("kind"), b.get("symbol")
+    if r.get("category") == "crypto" and kind in ("coins", "futures", "funding", "premium"):
+        u = w.upper()
+        return kind, u if u.endswith("USDT") else u + "USDT"
+    return kind, w.upper()
+
+
+def _keep_fields(r: dict, fields) -> dict:
+    """A bars answer cut to the asked fields (timestamp and sym always kept)."""
+    want = [f.strip().lower() for f in (_names(fields) or "").split(",") if f.strip()]
+    have = r.get("fields") or []
+    idx = [i for i, f in enumerate(have) if f in want]
+    if not want or not idx:
+        return r if not want else dict(r, note="no field %s here - the fields are %s" % (",".join(want), ", ".join(have)))
+    r = dict(r, fields=[have[i] for i in idx])
+    r["data"] = [row[:2] + [row[2 + i] for i in idx] for row in (r.get("data") or [])]
+    return r
+
+
+def _bars(t: str, words: list, lane: str, kind: str | None = None, start=None, end=None, period=None,
+          limit: int = 1000, fields=None) -> dict:
+    """Bars of symbols, one call per table (stocks and coins together are two answers, `by_kind`)."""
+    groups = {}
+    for w in words:
+        k, s = _bar_target(w, kind)
+        groups.setdefault(k, []).append(s)
+    outs = []
+    for k, syms in groups.items():
+        p = {"markets": ",".join(syms), "kind": k, "start": start, "end": end, "period": period, "limit": int(limit)}
+        r = _get("/v1/%s/bars/%s" % (t, lane), auth=True, params=p)
+        if k is None and r.get("error") and "one kind per call" in str(r.get("message")):
+            for s in syms:                                      # mixed tables with no kind given: one call each
+                r1 = _get("/v1/%s/bars/%s" % (t, lane), auth=True, params=dict(p, markets=s))
+                outs.append(_keep_fields(r1, fields) if fields and not r1.get("error") else r1)
+            continue
+        outs.append(_keep_fields(r, fields) if fields and not r.get("error") else r)
+    if len(outs) == 1:
+        return outs[0]
+    good = [o for o in outs if not o.get("error")]
+    if not good:
+        return outs[0]
+    return {"tier": t, "lane": lane, "by_kind": outs,
+            "note": "stocks / ETFs, coins and futures are separate tables: one answer each"}
+
+
+def _bar_words(series, markets, fields):
+    """When a named call found nothing: the symbols (and fields) it may have meant - markets='NVDA' or
+    series='nvda_close,btc_close' -> (['NVDA'], None) / (['nvda', 'btc'], 'close')."""
+    if markets and not series:
+        return [w for w in (_names(markets) or "").split(",") if w], fields
+    if series and not markets and "*" not in str(series):
+        names = [n for n in (_names(series) or "").split(",") if n]
+        parts = [n.rsplit("_", 1) for n in names]
+        if parts and all(len(p) == 2 and p[0] and p[1] for p in parts):
+            return list(dict.fromkeys(p[0] for p in parts)), ",".join(dict.fromkeys(p[1] for p in parts))
+    return None, None
+
+
 def tilla_window(series=None, layer: str = "raw", lane: str = "1min", start: str | None = None,
                  end: str | None = None, limit: int = 1000, period: str | None = None, markets=None,
-                 fields=None, api_key: str | None = None) -> dict:
-    """A window of bars. Name exactly what you want, one of: `series` = comma-separated names (at most 200) from
-    tilla_inventory, or a pattern like 'eurusd_*' / '*_close'; or `markets` + `fields` ('eurusd,gbpusd' + 'close' ->
-    eurusd_close, gbpusd_close). Stocks, ETFs and coins by symbol (AAPL, BTC) are bars: GET /v1/<tier>/bars/<lane>
-    ?kind=stocks|coins&markets=... (see tilla_markets). layer = raw | node; lane = 1min, 5min, hour,
-    daily, ... start/end = 'YYYY-MM-DD[ HH:MM[:SS]]' UTC inclusive, or period = 30d 2m 6m 1y all; no start = the
-    newest bars. limit <= 50000. When `more` is true, call again with start = `next_start`. Needs an API key: pass it as api_key (a free one from tilla_free_key), or connect with ?key=<key>."""
+                 fields=None, kind: str | None = None, api_key: str | None = None) -> dict:
+    """A window of bars. PRICES OF STOCKS, ETFs, COINS, FUTURES: `markets` = symbols ('NVDA,AAPL', 'btc,eth',
+    'BTCUSDT') + `kind` = stocks | coins | futures | funding | premium -> one row per symbol per bar (open, high, low,
+    close, volume ...); stocks and coins have 1min, hour, daily; futures 5min; funding and premium hour. NAMED SERIES
+    (FX, rates, macro, ETF flows, node): `series` = comma-separated names (at most 200) from tilla_inventory /
+    tilla_search, or a pattern like 'eurusd_*' / '*_close'; or `markets` + `fields` ('eurusd,gbpusd' + 'close' ->
+    eurusd_close, gbpusd_close). layer = raw | node; lane = 1min, 5min, hour, daily, ... start/end =
+    'YYYY-MM-DD[ HH:MM[:SS]]' UTC inclusive, or period = 1d 7d 30d 2m 6m 1y all; no start = the newest bars.
+    limit <= 50000 rows. When `more` is true, call again with start = `next_start`. Needs an API key: pass it as
+    api_key (a free one from tilla_free_key), or connect with ?key=<key>."""
     _use(api_key)
     miss = _need_key()
     if miss:
@@ -289,14 +382,63 @@ def tilla_window(series=None, layer: str = "raw", lane: str = "1min", start: str
     t = _my_tier()
     if isinstance(t, dict):
         return t
-    return _get("/v1/%s/%s/%s" % (t, layer, lane), auth=True,
-                params={"series": _names(series), "markets": _names(markets), "fields": _names(fields),
-                        "start": start, "end": end, "period": period, "limit": int(limit)})
+    if kind:
+        if kind not in BAR_KINDS:
+            return {"error": "bad_request", "message": "kind is stocks, coins, futures, funding or premium."}
+        words = [w for w in (_names(markets) or _names(series) or "").split(",") if w]
+        if not words:
+            return {"error": "bad_request", "message": "With kind, give the symbols as `markets` (e.g. 'NVDA,AAPL')."}
+        return _bars(t, words, lane, kind, start, end, period, limit, fields)
+    words = [w for w in (_names(markets) or "").split(",") if w]
+    if layer == "raw" and words and not series and not fields and \
+            all((_market_map().get(w.lower()) or {}).get("bars") for w in words):
+        # markets='btc,eth' / 'NVDA' with no kind: every one is a stock or coin market - its PRICE is what is asked
+        return _bars(t, words, lane, None, start, end, period, limit, None)
+    r = _get("/v1/%s/%s/%s" % (t, layer, lane), auth=True,
+             params={"series": _names(series), "markets": _names(markets), "fields": _names(fields),
+                     "start": start, "end": end, "period": period, "limit": int(limit)})
+    if layer == "raw" and r.get("error") in ("forbidden", "http_error") and r.get("status") in (403, 404):
+        words, flds = _bar_words(series, markets, fields)
+        if words:                                  # nvda_close / markets=NVDA: the symbol's bars, not a refusal
+            b = _bars(t, words, lane, None, start, end, period, limit, flds)
+            if not b.get("error"):
+                return dict(b, note="these are bars by symbol (stocks, coins and futures live in per-symbol tables)")
+        r = dict(r, message=str(r.get("message") or "") + BARS_HINT)
+    return r
 
 
-def tilla_latest(series, layer: str = "raw", lane: str = "1min", api_key: str | None = None) -> dict:
-    """The newest bar of the named series on one lane. Needs an API key: pass it as api_key (a free one from tilla_free_key), or connect with ?key=<key>."""
-    return tilla_window(series, layer=layer, lane=lane, limit=1, api_key=api_key)
+def _newest_per_symbol(r: dict) -> dict:
+    """A bars answer cut to each symbol's newest row."""
+    if r.get("error"):
+        return r
+    if "by_kind" in r:
+        return dict(r, by_kind=[_newest_per_symbol(x) for x in r["by_kind"]])
+    last = {}
+    for row in r.get("data") or []:
+        last[row[1]] = row
+    rows = sorted(last.values(), key=lambda x: str(x[1]))
+    return dict(r, data=rows, rows=len(rows), more=False, next_start=None)
+
+
+def tilla_latest(series=None, layer: str = "raw", lane: str = "1min", markets=None, kind: str | None = None,
+                 api_key: str | None = None) -> dict:
+    """The newest bar. Named series: `series` ('eurusd_close,ust_10y', from tilla_inventory / tilla_search). Stocks,
+    ETFs, coins, futures by symbol: `markets` ('NVDA,AAPL' or 'btc,eth') + `kind` (stocks | coins | futures | funding |
+    premium) - each symbol's newest bar on `lane` (stocks and coins: 1min, hour, daily). Needs an API key: pass it as
+    api_key (a free one from tilla_free_key), or connect with ?key=<key>."""
+    words = [w for w in (_names(markets) or "").split(",") if w]
+    if not (series or words):
+        return {"error": "bad_request", "message": "Give `series` (named) or `markets` (symbols, with kind)."}
+    n = min(5000, 30 * max(1, len(words))) if (kind or (words and not series)) else 1
+    r = tilla_window(series, layer=layer, lane=lane, limit=n, markets=markets, kind=kind, api_key=api_key)
+    if r.get("error"):
+        return r
+    if "by_kind" in r or (r.get("fields") and r.get("data") and len(r["data"][0]) >= 2
+                          and isinstance(r["data"][0][1], str)):
+        return _newest_per_symbol(r)
+    if isinstance(r.get("data"), list) and len(r["data"]) > 1:
+        r = dict(r, data=r["data"][-1:], rows=1, more=False, next_start=None)
+    return r
 
 
 def tilla_usage(api_key: str | None = None) -> dict:
@@ -312,11 +454,14 @@ def tilla_markets() -> dict:
 
 
 def tilla_market(market: str, lane: str = "1min", layer: str = "raw", related: bool = False,
-                 period: str | None = None, limit: int = 500, api_key: str | None = None) -> dict:
-    """One market in one call: every series of `market` (an id from tilla_markets, e.g. btc, nvda, eurusd, gold) the
-    key holds on `lane`, on one clock. layer = raw | node | all. related=True adds its connected
-    markets (btc: its ETFs and miners). period = 1d 7d 30d 2m 3m 6m 1y 2y 3y all. At most 200 columns an answer:
-    `series_next_offset` names the next page. Needs an API key: pass it as api_key (a free one from tilla_free_key), or connect with ?key=<key>."""
+                 period: str | None = None, limit: int = 500, start: str | None = None, end: str | None = None,
+                 api_key: str | None = None) -> dict:
+    """One market in one call (an id from tilla_markets, e.g. btc, nvda, eurusd, gold) on `lane`, on one clock: its
+    named series (`data`) and, for a stock / ETF / coin, its price bars (`bars`: open, high, low, close, volume ...;
+    1min, hour, daily). layer = raw | node | all. related=True adds its connected markets (btc: its ETFs and miners)
+    - their named series, and their price bars in `related_bars`. period = 1d 7d 30d 2m 3m 6m 1y 2y 3y all, or
+    start / end. At most 200 columns an answer: `series_next_offset` names the next page. Needs an API key: pass it as
+    api_key (a free one from tilla_free_key), or connect with ?key=<key>."""
     _use(api_key)
     miss = _need_key()
     if miss:
@@ -324,9 +469,41 @@ def tilla_market(market: str, lane: str = "1min", layer: str = "raw", related: b
     t = _my_tier()
     if isinstance(t, dict):
         return t
-    return _get("/v1/%s/market/%s" % (t, market), auth=True,
-                params={"lane": lane, "layer": layer, "related": "1" if related else None, "period": period,
-                        "limit": int(limit)})
+    m = str(market or "").strip().lower()
+    r = _get("/v1/%s/market/%s" % (t, m), auth=True,
+             params={"lane": lane, "layer": layer, "related": "1" if related else None, "period": period,
+                     "start": start, "end": end, "limit": int(limit)})
+    # R762: a stock or a coin's PRICE lives in its bars table - /market alone answered NVDA with its share count only
+    info = _market_map().get(m) or {}
+    b = info.get("bars") or {}
+    if layer == "node" or not b or lane not in (b.get("lanes") or []):
+        if r.get("error") and b:
+            r = dict(r, message=str(r.get("message") or "") + " - %s price bars: lane %s"
+                     % (b.get("symbol"), ", ".join(b.get("lanes") or [])))
+        return r
+    bars = _get("/v1/%s/bars/%s" % (t, lane), auth=True,
+                params={"markets": b.get("symbol"), "kind": b.get("kind"), "period": period, "start": start,
+                        "end": end, "limit": int(limit)})
+    if r.get("error"):
+        if r.get("status") == 403 and not bars.get("error"):      # no named series on this lane: the bars ARE it
+            return dict(bars, market=m, name=info.get("name"), category=info.get("category"),
+                        note="%s on %s: its price bars (it has no other series on this lane)" % (m, lane))
+        return r
+    r = dict(r, bars=bars)
+    rel = [x for x in (r.get("related") or []) if x != m] if related else []
+    groups = {}
+    for x in rel:
+        bx = (_market_map().get(x) or {}).get("bars") or {}
+        if bx and lane in (bx.get("lanes") or []):
+            groups.setdefault(bx.get("kind"), []).append(bx.get("symbol"))
+    if groups:
+        rb = []
+        for k, syms in groups.items():
+            rb.append(_get("/v1/%s/bars/%s" % (t, lane), auth=True,
+                           params={"markets": ",".join(syms), "kind": k, "period": period, "start": start, "end": end,
+                                   "limit": min(50000, int(limit) * len(syms))}))
+        r["related_bars"] = rb
+    return r
 
 
 def tilla_sample(tier: str = "free") -> dict:
@@ -364,13 +541,41 @@ def tilla_tick(at: str | None = None, lanes: str | None = None, api_key: str | N
     t = _my_tier()
     if isinstance(t, dict):
         return t
-    return _get("/v1/%s/tick" % t, auth=True, params={"at": at, "lanes": lanes})
+    return _get("/v1/%s/tick" % t, auth=True, params={"at": _at_today(at), "lanes": _tick_lanes(lanes)})
 
 
-def tilla_changes(since: str, api_key: str | None = None) -> dict:
+def _at_today(at: str | None) -> str | None:
+    """R762: 'HH:MM' (as the description says) = that minute today, UTC - or yesterday when it is still to come."""
+    a = (at or "").strip()
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})(?::(\d{2}))?", a)
+    if not m:
+        return at
+    now = datetime.now(timezone.utc)
+    d = now.replace(hour=int(m.group(1)) % 24, minute=int(m.group(2)), second=int(m.group(3) or 0), microsecond=0)
+    if d > now:
+        d -= timedelta(days=1)
+    return d.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _tick_lanes(lanes: str | None) -> str | None:
+    """R762: '1min,hour' (as the description says) = raw/1min,raw/hour; the node's own 10min = node/10min."""
+    if not lanes:
+        return lanes
+    out = []
+    for x in (p.strip() for p in str(lanes).split(",") if p.strip()):
+        out.append(x if "/" in x else ("node/" + x if x == "10min" else "raw/" + x))
+    return ",".join(out)
+
+
+CHANGES_MAX = 2000      # R762: an answer an AI chat can hold (24 h of corrections on Free = 2 MB in one piece)
+
+
+def tilla_changes(since: str, lane: str | None = None, max_cells: int = CHANGES_MAX, api_key: str | None = None) -> dict:
     """Every value our checks repaired since `since` ('YYYY-MM-DD HH:MM:SS') that the key holds, with its value now -
-    apply them and a kept copy stays correct. Pass the answer's `until` as the next since. Needs a key (api_key or
-    ?key=; a free one from tilla_free_key)."""
+    apply them and a kept copy stays correct. Pass the answer's `until` as the next since. `lane` = only one lane
+    ('daily' or 'raw/daily'). At most `max_cells` values in one answer (default 2,000; `summary` counts every lane):
+    when `truncated` is true, the full list is the `full_list` link (GET with your key), and `until` is the next since
+    only once that full list is applied. Needs a key (api_key or ?key=; a free one from tilla_free_key)."""
     _use(api_key)
     miss = _need_key()
     if miss:
@@ -378,7 +583,42 @@ def tilla_changes(since: str, api_key: str | None = None) -> dict:
     t = _my_tier()
     if isinstance(t, dict):
         return t
-    return _get("/v1/%s/changes" % t, auth=True, params={"since": since})
+    r = _get("/v1/%s/changes" % t, auth=True, params={"since": since})
+    lanes = r.get("lanes")
+    if r.get("error") or not isinstance(lanes, dict):
+        return r
+    if lane:
+        want = str(lane).strip()
+        lanes = {k: v for k, v in lanes.items() if k == want or k.split("/")[-1] == want}
+    summary, total = {}, 0
+    for k, bars in lanes.items():
+        n = sum(len(v) if isinstance(v, dict) else 1 for v in bars.values()) if isinstance(bars, dict) else 0
+        labs = sorted(bars) if isinstance(bars, dict) else []
+        summary[k] = {"bars": len(labs), "cells": n, "first_bar": labs[0] if labs else None,
+                      "last_bar": labs[-1] if labs else None}
+        total += n
+    cap = max(1, min(int(max_cells or CHANGES_MAX), 50000))
+    out = dict(r, lanes=lanes, cells=total, summary=summary)
+    if total <= cap:
+        return out
+    kept, left = {}, cap
+    for k in sorted(lanes):
+        for lab in sorted(lanes[k]):
+            if left <= 0:
+                break
+            v = lanes[k][lab]
+            if isinstance(v, dict):
+                items = list(v.items())[:left]
+                kept.setdefault(k, {})[lab] = dict(items)
+                left -= len(items)
+            else:
+                kept.setdefault(k, {})[lab] = v
+                left -= 1
+    import urllib.parse as _up
+    return dict(out, lanes=kept, truncated=True, cells_shown=cap,
+                full_list="https://api.tillacrypto.com/v1/%s/changes?%s" % (t, _up.urlencode({"since": since})),
+                note="%d corrected values; the first %d are here, every lane is counted in `summary`. A program that "
+                     "keeps a copy reads `full_list` (X-API-Key header) and applies all of them." % (total, cap))
 
 
 def tilla_search(q: str, limit: int = 25) -> dict:
@@ -392,13 +632,30 @@ def tilla_coverage(series: str | None = None, markets: str | None = None, kind: 
     """HOW FAR BACK, AND IS IT CURRENT (no key needed): for named series (`series` = 'eurusd_close,ust_10y') or symbols
     (`markets` = 'AAPL,btc', kind = stocks | coins | futures) - the first real bar and the newest bar on every lane,
     and the day each plan's history starts. Times are UTC; a bar labelled T covers (T-1, T]."""
-    return _get("/v1/coverage", auth=False, params={"series": _names(series), "markets": _names(markets),
-                                                   "kind": kind})
+    words = [w for w in (_names(markets) or "").split(",") if w]
+    if not words or kind:
+        return _get("/v1/coverage", auth=False, params={"series": _names(series), "markets": _names(markets),
+                                                       "kind": kind})
+    groups = {}                                  # R762: btc / eth / sol are the coins, never the same-ticker funds
+    for w in words:
+        k, _s = _bar_target(w, None)
+        groups.setdefault(k, []).append(w)                     # the asked word stays the answer's key
+    out = None
+    for k, ws in groups.items():
+        r = _get("/v1/coverage", auth=False, params={"series": _names(series) if out is None else None,
+                                                    "markets": ",".join(ws), "kind": k})
+        if r.get("error"):
+            return r
+        if out is None:
+            out = r
+        else:
+            out["markets"].update(r.get("markets") or {})
+    return out
 
 
 def tilla_export(series: str | None = None, markets: str | None = None, lane: str = "daily", layer: str = "raw",
                  start: str | None = None, end: str | None = None, fmt: str = "csv", kind: str | None = None,
-                 api_key: str | None = None) -> dict:
+                 format: str | None = None, api_key: str | None = None) -> dict:
     """A DOWNLOADABLE SLICE: the exact link (and a curl command) that downloads `series` (named, e.g. 'eurusd_close')
     or `markets` (symbols, e.g. 'AAPL,MSFT' / 'btc' with kind=coins) on one `lane` from `start` to `end` as csv,
     ndjson or parquet - inside the key's plan. `kind` (stocks|coins|futures|funding|premium) with NO `markets` and a
@@ -413,11 +670,18 @@ def tilla_export(series: str | None = None, markets: str | None = None, lane: st
     if isinstance(t, dict):
         return t
     import urllib.parse as _up
+    fmt = (format or fmt or "csv").lower()                     # R762: `format` (the API's own word) was ignored
     if fmt not in ("csv", "ndjson", "parquet"):
         return {"error": "bad_request", "message": "fmt is csv, ndjson or parquet."}
     if markets:
         path = "/v1/%s/bars/%s" % (t, lane)
-        q = {"markets": _names(markets), "kind": kind, "start": start, "end": end, "format": fmt}
+        tg = [_bar_target(w, kind) for w in (_names(markets) or "").split(",") if w]   # R762: btc = the coin
+        ks = {k for k, _s in tg}
+        if len(ks) > 1:
+            return {"error": "bad_request", "message": "One table per file: stocks, coins and futures are separate "
+                    "- ask for each kind on its own (kind=stocks / coins / futures)."}
+        q = {"markets": ",".join(s for _k, s in tg), "kind": ks.pop() if ks else kind, "start": start, "end": end,
+             "format": fmt}
     elif kind and start:
         if fmt == "ndjson":
             return {"error": "bad_request", "message": "A whole-table file is parquet or csv."}
@@ -595,7 +859,7 @@ def _scan_ticket() -> dict:
     return j
 
 
-def tilla_scan(data: str | None = None, url: str | None = None, filename: str | None = None,
+def tilla_scan(data: str | list | dict | None = None, url: str | None = None, filename: str | None = None,
                api_key: str | None = None) -> dict:
     """TILLA Scan - a data-quality check of ANY table. Free: 5 scans a day (no key needed), pasted text up to 5 MB or a
     linked file up to 100 MB, 10 million cells. With a paid key (api_key): unlimited scans, no cell cap, text up to
@@ -615,6 +879,10 @@ def tilla_scan(data: str | None = None, url: str | None = None, filename: str | 
     import tempfile
     import threading
     global _SCAN_LOCK
+    if isinstance(data, (list, dict)):
+        # R762: a .json file's text arrives already parsed (the MCP framework reads a JSON-looking string argument) -
+        # written back as the JSON text it was, so a JSON file scans like any other
+        data = json.dumps(data, ensure_ascii=False)
     if not HOSTED:
         return {"error": "hosted_only", "message": "TILLA Scan runs on the hosted server: connect "
                 "https://mcp.tillacrypto.com/mcp, or open https://tillacrypto.com and use TILLA Scan in the browser."}
@@ -782,8 +1050,17 @@ PARAM_DOC = {
     "lanes": "Comma-separated lanes to include (e.g. '1min,hour'). Default: every lane that closed at that boundary.",
     "since": "UTC 'YYYY-MM-DD HH:MM:SS': every repaired value after this moment. Pass the answer's `until` next time.",
     "q": "What to find: a symbol, a name or a word - 'btc', 'AAPL', 'yield', 'etf', 'cpi'.",
-    "kind": "The per-market table: stocks, coins, futures (and, for exports, funding or premium).",
+    "kind": "The per-symbol table: stocks (US stocks and ETFs), coins (Binance spot), futures (open interest, "
+            "long/short, taker flow), funding or premium.",
     "fmt": "The file format: csv, ndjson or parquet. Default csv.",
+    "format": "Same as fmt (csv, ndjson or parquet).",
+    "max_cells": "Most corrected values in one answer (default 2000, up to 50000); `summary` counts every lane.",
+    ("tilla_changes", "lane"): "Only this lane, e.g. 'daily' or 'raw/daily'. Leave out for every lane.",
+    ("tilla_window", "markets"): "Symbols for price bars with `kind` ('NVDA,AAPL', 'btc,eth', 'BTCUSDT'), or market "
+                                 "ids + `fields` for named series ('eurusd,gbpusd' + 'close').",
+    ("tilla_latest", "markets"): "Symbols with `kind` ('NVDA,AAPL' or 'btc,eth'): each one's newest bar.",
+    ("tilla_latest", "series"): "Named series from tilla_inventory or tilla_search, e.g. 'eurusd_close,ust_10y'. "
+                                "For stock / coin prices use markets + kind instead.",
     "scan_id": "The scan_id a tilla_scan run returned (kept 1 hour).",
     "scan_id_a": "The first scan_id (e.g. the file before a fix).",
     "scan_id_b": "The second scan_id (e.g. the file after a fix).",
@@ -805,6 +1082,7 @@ PARAM_DOC = {
                                "month 'YYYY-MM' on daily) whose whole table you want.",
     ("tilla_market", "layer"): "'raw', 'node' or 'all'. Default raw.",
     ("tilla_coverage", "kind"): "With markets: stocks, coins or futures.",
+    ("tilla_market", "start"): "First bar, UTC 'YYYY-MM-DD[ HH:MM[:SS]]' - instead of period.",
 }
 
 
@@ -835,7 +1113,8 @@ def _flag_errors(fn):
         if isinstance(out, dict) and out.get("error") in ("unauthorized", "forbidden", "rate_limited",
                                                           "http_error", "unreachable", "no_api_key", "bad_request",
                                                           "bad_url", "too_big", "fetch_failed", "busy",
-                                                          "scan_failed", "scan_timeout", "hosted_only"):
+                                                          "scan_failed", "scan_timeout", "hosted_only",
+                                                          "scan_limit", "unknown_scan", "bad_layer"):   # R762
             from mcp.server.fastmcp.exceptions import ToolError
             raise ToolError(json.dumps(out))
         return out
@@ -860,6 +1139,7 @@ def build(hosted: bool = False):
     mcp = FastMCP("tilla", host=os.environ.get("TILLA_MCP_HOST", "127.0.0.1"),
                   port=int(os.environ.get("TILLA_MCP_PORT", "8971")), instructions=INSTRUCTIONS, **kw)
     _MCP, HOSTED = mcp, hosted
+    mcp._mcp_server.version = VERSION      # R762: serverInfo names TILLA's own version, not the framework's
     for fn in TOOLS:
         # Every tool only reads from the TILLA API: read-only, never destructive, safe to repeat, and it reaches
         # one outside service (the API), so openWorld.
