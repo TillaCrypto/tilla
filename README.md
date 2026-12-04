@@ -150,9 +150,10 @@ TILLA Scan for any data the agent gets: `tilla_scan` -> `tilla_scan_findings` ->
 | Folder | What it is |
 |---|---|
 | [`starter/`](starter) | the starter package: `tilla.py`, one file (download in any format, follow live, search, coverage) and its README |
-| [`examples/`](examples) | a first call, coins and stocks side by side, a day of data in pandas, refilling missed bars, LangChain, n8n, a notebook |
+| [`examples/`](examples) | a first call, coins and stocks side by side, a day of data in pandas, refilling missed bars, LangChain, Haystack, n8n, a notebook, and our numbers checked against Binance, FRED and mempool.space |
 | [`mcp/`](mcp) | the `tilla-mcp` package (the same tools as the hosted server) |
 | [`postman/`](postman) | the API as a Postman collection |
+| [`plugins/`](plugins), [`.claude-plugin/`](.claude-plugin) | TILLA as a Cursor and a Claude Code plugin |
 
 ## Safe to run
 
