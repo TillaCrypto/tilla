@@ -123,6 +123,8 @@ class Tilla:
             except urllib.error.HTTPError as e:
                 body = e.read()
                 try:
+                    if body[:2] == b"\x1f\x8b":                      # a refusal can come compressed too
+                        body = gzip.decompress(body)
                     body = json.loads(body.decode("utf-8"))
                 except Exception:                            # noqa: BLE001
                     body = {"error": body[:300].decode("utf-8", "replace")}
@@ -170,6 +172,9 @@ class Tilla:
 
     def changes(self, since):
         return self._req("/v1/%s/changes" % self.tier, {"since": since})
+
+    def changes_bars(self, since):
+        return self._req("/v1/%s/changes/bars" % self.tier, {"since": since})
 
     def files(self, fmt="parquet"):
         return self._req("/v1/%s/files" % self.tier, {"format": fmt})
@@ -270,13 +275,14 @@ def download(t, a):
                         names = sorted(s for ss in tabs.values() for s in ss)
                     if not names:
                         continue
-                    for i in range(0, len(names), 80):       # the export route takes the names; 80 a request
-                        p = _dest(out, a.format, lane, table, i // 80 if a.format != "sqlite" else None)
-                        r = t._req("/v1/%s/export/%s/%s" % (tier, layer, lane), {"series": ",".join(names[i:i + 80]),
-                                   "start": since or floor, "end": end, "format": _stream_fmt(a.format)}, raw=True)
-                        total += _store(r, p, a.format, table)
-                        nfiles += 1
-                    continue
+                    if tier not in ("free", "scan", "builder"):  # export is Pro and above; below, the whole lane follows
+                        for i in range(0, len(names), 80):   # the export route takes the names; 80 a request
+                            p = _dest(out, a.format, lane, table, i // 80 if a.format != "sqlite" else None)
+                            r = t._req("/v1/%s/export/%s/%s" % (tier, layer, lane), {"series": ",".join(names[i:i + 80]),
+                                       "start": since or floor, "end": end, "format": _stream_fmt(a.format)}, raw=True)
+                            total += _store(r, p, a.format, table)
+                            nfiles += 1
+                        continue
                 p = _dest(out, a.format, lane, table)
                 r = t._req("/v1/%s/resume/%s/%s" % (tier, layer, lane),
                            {"since": since, "end": end, "format": _stream_fmt(a.format)}, raw=True)
@@ -947,6 +953,40 @@ def follow(t, a):
         except (TillaError, OSError, sqlite3.Error) as e:
             print("  MARKETS  update failed: %s - the next update carries it" % e, flush=True)
         busy[0] = False
+
+    def market_fixes():
+        """Corrected stock / coin / futures values into the market tables this folder holds."""
+        cur = db.execute("SELECT v FROM meta WHERE k='bars_until'").fetchone()
+        cur, n = cur[0] if cur else since_fix, 0
+        while True:
+            try:
+                c = t.changes_bars(cur)
+            except (TillaError, OSError):
+                return n                                             # asked again in 10 minutes, from the same place
+            for kl, bars in (c.get("bars") or {}).items():           # {"stocks/1min": {bar: {symbol: {field: value}}}}
+                kind, lane = kl.split("/")
+                p, tb = db_path if one else os.path.join(a.out, lane + ".db"), "%s_%s" % (kind, lane)
+                if not os.path.exists(p):
+                    continue
+                c2 = sqlite3.connect(p, timeout=60)
+                have = {r[1] for r in c2.execute('PRAGMA table_info("%s")' % tb)}
+                for lab, syms in bars.items():
+                    for sym, vals in syms.items():
+                        f = [x for x in vals if x in have]
+                        if not f or not c2.execute('SELECT 1 FROM "%s" WHERE sym=? AND timestamp<=? LIMIT 1' % tb,
+                                                   (sym, lab)).fetchone():
+                            continue                                 # a bar from before this copy starts
+                        n += len(f)
+                        c2.execute('INSERT INTO "%s" (sym, timestamp, %s) VALUES (?, ?%s) ON CONFLICT(sym, timestamp) '
+                                   'DO UPDATE SET %s' % (tb, ", ".join('"%s"' % x for x in f), ", ?" * len(f),
+                                                         ", ".join('"%s"=excluded."%s"' % (x, x) for x in f)),
+                                   [sym, lab] + [vals[x] for x in f])
+                c2.commit()
+                c2.close()
+            cur = c.get("until") or cur
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('bars_until', ?)", (cur,))
+            if not c.get("more"):
+                return n
     prev_box, n_box, clean = {}, 0, 0
     # a bar the tick answered with values still PENDING (a venue a tick late) or not yet written is asked again on the
     # next minutes - "the next ask of this bar gets it" (the API's own rule); what lands late is kept in late_fill
@@ -1051,6 +1091,7 @@ def follow(t, a):
                         if vals:
                             put(lk, lab, list(vals), list(vals.values()), exact=True)
                             fixed += len(vals)
+                fixed += market_fixes()
                 if fixed:
                     print("CHANGES  %d corrected value(s) applied" % fixed, flush=True)
                 since_fix = c.get("until") or since_fix
