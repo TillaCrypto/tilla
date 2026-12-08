@@ -6,7 +6,7 @@
 
 <p align="center">
   <b>Aligned market data for quants and AI: crypto, stocks, FX and macro on one clock.</b><br>
-  133,616 datapoints · 1-minute to quarterly · every bar since November 27, 2020
+  133,616 datapoints · 1-minute to quarterly · every bar since November 27, 2020 · each new bar about 5 s after it closes
 </p>
 
 <p align="center">
@@ -34,16 +34,26 @@
 <tr>
 <td width="33%" valign="top"><b>One clock</b><br>BTC, NVDA, EUR/USD and the 10-year yield line up bar for bar, every bar labelled by its close in UTC.</td>
 <td width="33%" valign="top"><b>Every market</b><br>12,927 US stocks and ETFs, 524 coins, 78 coin futures, 68 FX pairs, indices, commodities, rates and macro.</td>
-<td width="33%" valign="top"><b>Six years deep</b><br>Every bar since 2020-11-27, from 1-minute bars to quarterly.</td>
+<td width="33%" valign="top"><b>Six years deep, live in seconds</b><br>Every bar since 2020-11-27, from 1-minute bars to quarterly; each new bar lands about five seconds after it closes.</td>
 </tr>
 <tr>
-<td valign="top"><b>Spot ETF flows, fund by fund</b><br>Every Bitcoin and Ether spot ETF: daily flows, totals and assets.</td>
+<td valign="top"><b>Spot ETF flows, fund by fund</b><br>All 23 Bitcoin and Ether spot ETFs, each since it launched: daily flows, totals and assets.</td>
 <td valign="top"><b>Our own Bitcoin node</b><br>406 datapoints: blocks, fees, sizes, transaction types and miners.</td>
-<td valign="top"><b>Nothing guessed</b><br>Every value is the source's own number. A value never published stays empty; every correction is served.</td>
+<td valign="top"><b>Nothing guessed</b><br>Every value is the source's own number. A missed bar is refilled from the source's history, never copied forward; every correction is published with what it was and what it is now.</td>
+</tr>
+<tr>
+<td valign="top"><b>Coin futures</b><br>78 of them: open interest, funding, long/short and the premium index, on the same clock as spot.</td>
+<td valign="top"><b>Rates and macro</b><br>The Treasury curve, SOFR, the Fed, BLS, BEA, EIA and Census, next to every market.</td>
+<td valign="top"><b>TILLA Scan</b><br>Check any file before you trust it: 96 of 96 planted faults caught, zero false alarms, 100 million cells in under two minutes.</td>
+</tr>
+<tr>
+<td valign="top"><b>Built for AI</b><br>A hosted MCP server with 22 tools, on the official MCP registry: Claude, ChatGPT or Cursor pull the market themselves.</td>
+<td valign="top"><b>However you build</b><br>REST API, a Python client, and downloads in SQLite, Parquet or CSV.</td>
+<td valign="top"><b>Start free</b><br>A free key in one call, no card. Every plan holds every datapoint.</td>
 </tr>
 </table>
 
-Every plan holds every datapoint; plans differ only by how far back you can read.
+Every plan holds every datapoint; plans differ by how far back you can read, request limits and download files.
 
 ---
 
@@ -122,11 +132,12 @@ Every plan holds all 133,616 datapoints. Builder, Pro and Max include unlimited 
 
 ## TILLA Scan - check any data file
 
-Drop any CSV, TSV, JSON, Parquet or SQLite file into https://tillacrypto.com/#scan (it runs in your browser; the file is
-never uploaded) and get every fault - missing or duplicate times, frozen values, spikes, unit changes, impossible OHLC
+Drop any CSV, TSV, JSON, Parquet, Excel or SQLite file (or a .gz of them) into https://tillacrypto.com/#scan (it runs in
+your browser; the file is never uploaded) and get every fault - missing or duplicate times, frozen values, spikes, unit changes, impossible OHLC
 bars, broken text, keys and totals that do not add up - each with its rows, why and what to check, plus a health score.
-Several files at once, with their summaries in one zip. Free: 5 scans a day; unlimited and any size with the TILLA Scan
-plan ($10/month) or Builder, Pro, Max.
+Several files at once, with their summaries in one zip. On our test bench it caught 96 of 96 planted faults with zero
+false alarms on 9 clean files, and it reads 100 million cells in under two minutes on one core. Free: 5 scans a day;
+unlimited and any size with the TILLA Scan plan ($10/month) or Builder, Pro, Max.
 
 ---
 
