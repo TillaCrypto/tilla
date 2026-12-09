@@ -44,7 +44,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-VERSION = "2.2.0"   # R762: the server's own version (serverInfo said the framework's 1.30.0); = PyPI tilla-mcp
+VERSION = "2.2.0"   # the server's own version (serverInfo said the framework's 1.30.0); = PyPI tilla-mcp
 API_BASE = os.environ.get("TILLA_API_BASE", "https://api.tillacrypto.com").rstrip("/")
 API_KEY = os.environ.get("TILLA_API_KEY", "").strip()
 SIGNUP_URL = "https://tillacrypto.com"
@@ -253,8 +253,8 @@ def tilla_about() -> dict:
                         "is empty and named - never invented.",
         "get_a_free_key": SIGNUP_URL,
         "docs": "https://tillacrypto.com/#docs",
-        "openapi": "https://api.tillacrypto.com/openapi.json",   # R603: the public address, never the hosted server's internal base
-        "tools": sorted(f.__name__ for f in TOOLS),   # R753: all 22, from the one list that registers them
+        "openapi": "https://api.tillacrypto.com/openapi.json",   # the public address, never the hosted server's internal base
+        "tools": sorted(f.__name__ for f in TOOLS),   # all 22, from the one list that registers them
         "connect": "Any MCP client: https://mcp.tillacrypto.com/mcp with your key as the X-API-Key header (a client "
                    "that takes no headers: ?key=YOUR_KEY). No key yet? Call tilla_free_key.",
     }
@@ -278,7 +278,7 @@ def tilla_inventory(layer: str | None = None, lane: str | None = None, api_key: 
     return _need_key() or _get("/v1/inventory", auth=True, params={"layer": layer, "lane": lane})
 
 
-# ── bars by symbol (R762): stocks / ETFs, coins, futures, funding, premium live in per-symbol tables (/v1/<tier>/bars)
+# ── bars by symbol: stocks / ETFs, coins, futures, funding, premium live in per-symbol tables (/v1/<tier>/bars)
 BAR_KINDS = ("stocks", "coins", "futures", "funding", "premium")
 _MKT = {"at": 0.0, "by": {}}
 BARS_HINT = (" - in this MCP, prices of stocks, ETFs, coins and futures are bars by symbol: tilla_latest(markets='NVDA', "
@@ -473,7 +473,7 @@ def tilla_market(market: str, lane: str = "1min", layer: str = "raw", related: b
     r = _get("/v1/%s/market/%s" % (t, m), auth=True,
              params={"lane": lane, "layer": layer, "related": "1" if related else None, "period": period,
                      "start": start, "end": end, "limit": int(limit)})
-    # R762: a stock or a coin's PRICE lives in its bars table - /market alone answered NVDA with its share count only
+    # a stock or a coin's PRICE lives in its bars table - /market alone answered NVDA with its share count only
     info = _market_map().get(m) or {}
     b = info.get("bars") or {}
     if layer == "node" or not b or lane not in (b.get("lanes") or []):
@@ -545,7 +545,7 @@ def tilla_tick(at: str | None = None, lanes: str | None = None, api_key: str | N
 
 
 def _at_today(at: str | None) -> str | None:
-    """R762: 'HH:MM' (as the description says) = that minute today, UTC - or yesterday when it is still to come."""
+    """'HH:MM' (as the description says) = that minute today, UTC - or yesterday when it is still to come."""
     a = (at or "").strip()
     m = re.fullmatch(r"(\d{1,2}):(\d{2})(?::(\d{2}))?", a)
     if not m:
@@ -558,7 +558,7 @@ def _at_today(at: str | None) -> str | None:
 
 
 def _tick_lanes(lanes: str | None) -> str | None:
-    """R762: '1min,hour' (as the description says) = raw/1min,raw/hour; the node's own 10min = node/10min."""
+    """'1min,hour' (as the description says) = raw/1min,raw/hour; the node's own 10min = node/10min."""
     if not lanes:
         return lanes
     out = []
@@ -567,7 +567,7 @@ def _tick_lanes(lanes: str | None) -> str | None:
     return ",".join(out)
 
 
-CHANGES_MAX = 2000      # R762: an answer an AI chat can hold (24 h of corrections on Free = 2 MB in one piece)
+CHANGES_MAX = 2000      # an answer an AI chat can hold (24 h of corrections on Free = 2 MB in one piece)
 
 
 def tilla_changes(since: str, lane: str | None = None, max_cells: int = CHANGES_MAX, api_key: str | None = None) -> dict:
@@ -636,7 +636,7 @@ def tilla_coverage(series: str | None = None, markets: str | None = None, kind: 
     if not words or kind:
         return _get("/v1/coverage", auth=False, params={"series": _names(series), "markets": _names(markets),
                                                        "kind": kind})
-    groups = {}                                  # R762: btc / eth / sol are the coins, never the same-ticker funds
+    groups = {}                                  # btc / eth / sol are the coins, never the same-ticker funds
     for w in words:
         k, _s = _bar_target(w, None)
         groups.setdefault(k, []).append(w)                     # the asked word stays the answer's key
@@ -670,12 +670,12 @@ def tilla_export(series: str | None = None, markets: str | None = None, lane: st
     if isinstance(t, dict):
         return t
     import urllib.parse as _up
-    fmt = (format or fmt or "csv").lower()                     # R762: `format` (the API's own word) was ignored
+    fmt = (format or fmt or "csv").lower()                     # `format` (the API's own word) was ignored
     if fmt not in ("csv", "ndjson", "parquet"):
         return {"error": "bad_request", "message": "fmt is csv, ndjson or parquet."}
     if markets:
         path = "/v1/%s/bars/%s" % (t, lane)
-        tg = [_bar_target(w, kind) for w in (_names(markets) or "").split(",") if w]   # R762: btc = the coin
+        tg = [_bar_target(w, kind) for w in (_names(markets) or "").split(",") if w]   # btc = the coin
         ks = {k for k, _s in tg}
         if len(ks) > 1:
             return {"error": "bad_request", "message": "One table per file: stocks, coins and futures are separate "
@@ -688,7 +688,7 @@ def tilla_export(series: str | None = None, markets: str | None = None, lane: st
         path = "/v1/%s/table/%s" % (t, lane)
         q = {"kind": kind, "date": start[:7] if lane == "daily" else start[:10], "format": fmt}
     elif series:
-        # R749: bulk export is Pro and above - Free and Builder get the window route, which every plan has
+        # bulk export is Pro and above - Free and Builder get the window route, which every plan has
         if t in ("pro", "max", "enterprise"):
             path = "/v1/%s/export/%s/%s" % (t, layer, lane)
             q = {"series": _names(series), "start": start, "end": end, "format": fmt}
@@ -727,14 +727,14 @@ def tilla_free_key() -> dict:
 
 SCAN_MAX_TEXT = 5 * 1024 * 1024        # pasted data (free)
 SCAN_MAX_URL = 100 * 1024 * 1024       # a linked file (free)
-# R736 (his word 2026-11-29: "the paid is unlimited and unlimited sized files"): a paid key has no cell cap and no
+# a paid key has no cell cap and no
 # count; the byte ceilings below are the server's own safety (its disk, RAM and the hidden browser), not a plan limit.
 SCAN_MAX_TEXT_PAID = 50 * 1024 * 1024
 SCAN_MAX_URL_PAID = 1024 * 1024 * 1024
 SCAN_SLOTS = 2                         # scans at once on this server (each is a hidden browser)
 _SCAN_LOCK = None
 _SCAN_BUSY = set()                     # callers with a scan running now: one at a time per caller
-_SCANS = {}                            # R736: scan_id -> (time, the whole result) for 1 hour - findings only, no file
+_SCANS = {}                            # scan_id -> (time, the whole result) for 1 hour - findings only, no file
 
 
 def _scan_of(scan_id: str) -> dict | None:
@@ -821,7 +821,7 @@ def _public_url(u: str) -> bool:
 
 
 def _private_peer(r) -> bool:
-    """R736: the address the download ACTUALLY connected to. _public_url checks the name before the download; a DNS
+    """The address the download ACTUALLY connected to. _public_url checks the name before the download; a DNS
     answer that changes in between (rebinding) could still land on this machine or a private network - so the open
     connection's own peer is checked too, and a private one ends the download."""
     import ipaddress
@@ -834,7 +834,7 @@ def _private_peer(r) -> bool:
 
 
 def _public_ip(ip) -> bool:
-    """R753: only a globally routable address may be fetched - is_global also refuses shared (100.64/10, Tailscale and
+    """Only a globally routable address may be fetched - is_global also refuses shared (100.64/10, Tailscale and
     carrier networks), benchmarking and documentation ranges the old private / loopback / link-local list let pass.
     An IPv4 address mapped into IPv6 is judged as itself."""
     m = getattr(ip, "ipv4_mapped", None)
@@ -843,7 +843,7 @@ def _public_ip(ip) -> bool:
 
 
 def _scan_ticket() -> dict:
-    """R736: one scan = one ticket from the API, by the caller's address (forwarded) and key - the same count as the
+    """One scan = one ticket from the API, by the caller's address (forwarded) and key - the same count as the
     website's scans (free 5 a UTC day; a paid key unlimited)."""
     try:
         with httpx.Client(timeout=TIMEOUT) as c:
@@ -880,7 +880,7 @@ def tilla_scan(data: str | list | dict | None = None, url: str | None = None, fi
     import threading
     global _SCAN_LOCK
     if isinstance(data, (list, dict)):
-        # R762: a .json file's text arrives already parsed (the MCP framework reads a JSON-looking string argument) -
+        # a .json file's text arrives already parsed (the MCP framework reads a JSON-looking string argument) -
         # written back as the JSON text it was, so a JSON file scans like any other
         data = json.dumps(data, ensure_ascii=False)
     if not HOSTED:
@@ -945,7 +945,7 @@ def tilla_scan(data: str | list | dict | None = None, url: str | None = None, fi
             out = json.loads(p.stdout.strip().splitlines()[-1])
         except Exception:  # noqa: BLE001
             return {"error": "scan_failed", "message": (p.stderr or p.stdout or "no output")[-300:]}
-        # R736 (the outside review: "compact by default, detailed on demand"): the answer is the summary and the
+        # (the outside review: "compact by default, detailed on demand"): the answer is the summary and the
         # first 20 findings; every finding is kept 1 hour under an unguessable scan_id for tilla_scan_findings /
         # _validate / _compare. Only the findings are kept, never the file (deleted below).
         if isinstance(out, dict) and isinstance(out.get("findings"), list):
@@ -986,7 +986,7 @@ def _scan_worker(path: str, mode: str = "free") -> None:
                 return False
             until("typeof enterApp==='function' && typeof VY_RUNS!=='undefined'", 60)
             pg.evaluate("enterApp('verity')")
-            # R736: the ticket was taken on the server (by the caller's address and key) - the page must not take a
+            # the ticket was taken on the server (by the caller's address and key) - the page must not take a
             # second one from this machine's own address; a paid ticket lifts the cell cap
             pg.evaluate("window.vyTicketPass=%s" % json.dumps("paid" if mode == "paid" else "free"))
             pg.set_input_files("#vyFile", path)
@@ -1025,7 +1025,7 @@ TOOLS = (tilla_about, tilla_status, tilla_tiers, tilla_inventory, tilla_window, 
          tilla_search, tilla_coverage, tilla_export, tilla_scan_findings, tilla_scan_validate, tilla_scan_compare)
 
 
-# ── every tool input, described (R753) - by name, or (tool, name) where one tool means something else ───────────
+# ── every tool input, described - by name, or (tool, name) where one tool means something else ───────────
 PARAM_DOC = {
     "api_key": "Your TILLA key (tk_live_...). Leave out if the connection already sends X-API-Key; no key yet: call "
                "tilla_free_key and pass its key here.",
@@ -1114,7 +1114,7 @@ def _flag_errors(fn):
                                                           "http_error", "unreachable", "no_api_key", "bad_request",
                                                           "bad_url", "too_big", "fetch_failed", "busy",
                                                           "scan_failed", "scan_timeout", "hosted_only",
-                                                          "scan_limit", "unknown_scan", "bad_layer"):   # R762
+                                                          "scan_limit", "unknown_scan", "bad_layer"):   #
             from mcp.server.fastmcp.exceptions import ToolError
             raise ToolError(json.dumps(out))
         return out
@@ -1139,7 +1139,7 @@ def build(hosted: bool = False):
     mcp = FastMCP("tilla", host=os.environ.get("TILLA_MCP_HOST", "127.0.0.1"),
                   port=int(os.environ.get("TILLA_MCP_PORT", "8971")), instructions=INSTRUCTIONS, **kw)
     _MCP, HOSTED = mcp, hosted
-    mcp._mcp_server.version = VERSION      # R762: serverInfo names TILLA's own version, not the framework's
+    mcp._mcp_server.version = VERSION      # serverInfo names TILLA's own version, not the framework's
     for fn in TOOLS:
         # Every tool only reads from the TILLA API: read-only, never destructive, safe to repeat, and it reaches
         # one outside service (the API), so openWorld.
@@ -1147,7 +1147,7 @@ def build(hosted: bool = False):
         mcp.tool(title=TITLES[fn.__name__],
                  annotations=ToolAnnotations(title=TITLES[fn.__name__], readOnlyHint=ro, destructiveHint=False,
                                              idempotentHint=ro, openWorldHint=True))(_flag_errors(fn))
-    # R753 (the final audit: "the tool inputs carry titles only"): every input of every tool is described in its
+    # (the final audit: "the tool inputs carry titles only"): every input of every tool is described in its
     # schema, so an agent knows each argument without reading the docstring
     for t in mcp._tool_manager.list_tools():
         for p, v in ((t.parameters or {}).get("properties") or {}).items():
@@ -1172,7 +1172,7 @@ def main() -> None:
     hosted = transport in ("http", "streamable-http", "streamable_http")
     mcp = build(hosted)
     if hosted:
-        # A PERSON WHO OPENS THE ADDRESS IN A BROWSER GETS THE DOCS, NOT RAW JSON-RPC (2026-11-04, the operator:
+        # A PERSON WHO OPENS THE ADDRESS IN A BROWSER GETS THE DOCS, NOT RAW JSON-RPC (2026-11-04, we:
         # "get rid of all these straggling pages"). Only a plain browser page view is redirected (GET, accepts
         # text/html, not text/event-stream); every MCP client request passes through untouched.
         import uvicorn

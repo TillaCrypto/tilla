@@ -15,6 +15,9 @@
     python tilla.py dashboard                              the same box as follow (with no key: a DEMO on the clock)
     python tilla.py search btc                             find any series or symbol
     python tilla.py coverage --series eurusd_close         first and newest bar of a series or symbol
+    python tilla.py scan prices.csv                        TILLA Scan: PASS / FAIL, exit 0 / 1 (2 = error) - for CI
+    python tilla.py scan prices.csv --fail-on look --max-faults 0 --min-health 99.5 --report scan.json
+    python tilla.py watch prices.csv --every 1h            scan each new version, print only what changed (--once: cron)
 
 WHERE IT LANDS
     SQLite - one file per cadence, like TILLA's own stores: data\\1min.db 5min.db 10min.db 30min.db hour.db daily.db
@@ -231,7 +234,7 @@ def download(t, a):
                and (not only or f["name"] in only[0]) and (not months or f["month"] in months)]
         print("FILES %d of %d listed, %.1f GB" % (len(sel), lst["files"], sum(f["bytes"] for f in sel) / 1e9))
         for f in sel:
-            # THE MONTHLY ARCHIVE (R751): TILLA's ready month files as they are built - one file per name (stocks,
+            # THE MONTHLY ARCHIVE: TILLA's ready month files as they are built - one file per name (stocks,
             # coins, fx, crypto, macro, node ...) per cadence per month - under <out>\archive, beside the day files
             p = os.path.join(out, "archive", f["cadence"], f["month"], f["name"] + ext)
             if os.path.exists(p) and os.path.getsize(p) == f["bytes"]:
@@ -244,7 +247,7 @@ def download(t, a):
                 print("  %d files, %.2f GB, %.1f MB/s" % (nfiles, total / 1e9, total / 1e6 / max(time.time() - t0, .1)),
                       flush=True)
     elif a.format != "sqlite" and (days or months) and not a.markets:
-        # CSV / PARQUET: one whole file per table per period (R749) - <out>\<cadence>\<table>\<period>.<ext>
+        # CSV / PARQUET: one whole file per table per period - <out>\<cadence>\<table>\<period>.<ext>
         if days:
             d0, d1 = (datetime.strptime(x, "%Y-%m-%d").date() for x in days)
         else:
@@ -289,9 +292,8 @@ def download(t, a):
                 total += _store(r, p, a.format, table)
                 nfiles += 1
                 print("  %-12s -> %s" % (table, os.path.relpath(p, out)), flush=True)
-        # EVERY MARKET TOO (R746, his word: "a week of everything we offer"): every stock / ETF, coin, future, funding
-        # and premium symbol of the window into the same cadence files - R752: one whole-table file per day from
-        # /v1/<plan>/table (was 200 symbols a call, paged: a week took 4 minutes through the public URL)
+        # EVERY MARKET TOO: every stock / ETF, coin, future, funding and premium symbol of the window into the same
+        # cadence files - one whole-table file per day from /v1/<plan>/table
         if days or months:
             d0 = datetime.strptime(since[:10], "%Y-%m-%d").date()
             d1 = datetime.strptime(end[:10], "%Y-%m-%d").date()
@@ -320,7 +322,7 @@ def download(t, a):
     print("DONE  %d files, %.2f GB in %.0f s (%.1f MB/s) -> %s" % (nfiles, total / 1e9, s, total / 1e6 / max(s, .1), out))
 
 
-# -- the layout: ONE FILE PER CADENCE, like TILLA's own stores (R746, his word) --------------------------------------
+# -- the layout: ONE FILE PER CADENCE, like TILLA's own stores -------------------------------------------------------
 # SQLite: <out>\1min.db, 5min.db, 10min.db, 30min.db, hour.db, daily.db, weekly.db, monthly.db, quarterly.db - each
 # holds every table of its cadence: raw_<lane> (every named series), node_<lane>, stocks_<lane>, coins_<lane>,
 # futures_5min, funding_hour, premium_hour. CSV / Parquet hold one table a file: <out>\<cadence>\<table>.csv|.parquet
@@ -340,7 +342,7 @@ def _dest(out, fmt, lane, table, part=None):
 
 
 def _markets_by_day(t, a, out, d0, d1, want_c):
-    """SQLite downloads (R752): every market table, period by period (the UTC day; the month on daily), as ONE
+    """SQLite downloads: every market table, period by period (the UTC day; the month on daily), as ONE
     whole-table file from /v1/<plan>/table, written into the cadence file's <kind>_<lane> table (a bar already held is
     written again, never twice). A plan's daily row limit stops it cleanly; the same command carries on (a day already
     held is asked again and written over, exactly). -> (bytes, files)"""
@@ -388,7 +390,7 @@ def _markets_all(t, a, out, window, want_c, quiet=False, kinds=None):
         prog = json.load(open(prog_p, encoding="utf-8"))
         same = prog.get("window") == sig
         done = set(prog.get("done", [])) if same else set()
-        partial = dict(prog.get("partial") or {}) if same else {}  # R749: a batch cut mid-paging carries on at its page
+        partial = dict(prog.get("partial") or {}) if same else {}  # a batch cut mid-paging carries on at its page
     except (OSError, ValueError):
         done, partial = set(), {}
 
@@ -448,8 +450,8 @@ def _markets_all(t, a, out, window, want_c, quiet=False, kinds=None):
 
 def _append_rows(path, fmt, table, fields, rows):
     """Bars rows (timestamp, sym, fields...) added to a cadence file: SQLite table (one row per sym + bar) or a CSV
-    that grows (the header once). -> the bytes this call added (R749: it returned the whole file's size, so a
-    download that appends 60 pages printed the file 60 times over - 14.98 GB for a 0.5 GB week)."""
+    that grows (the header once). -> the bytes this call added (not the whole file's size, so a download that
+    appends 60 pages counts each byte once)."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     before = os.path.getsize(path) if os.path.exists(path) else 0
     cols = ["timestamp", "sym"] + [f for f in fields if f not in ("timestamp", "sym")]
@@ -500,7 +502,7 @@ def _store(resp, path, fmt, table):
 
 
 def _num(x):
-    """A CSV cell as SQLite should hold it: empty -> NULL, a number -> REAL (R746: a download stored numbers as text)."""
+    """A CSV cell as SQLite should hold it: empty -> NULL, a number -> REAL (never a number stored as text)."""
     if x == "" or x is None:
         return None
     try:
@@ -570,7 +572,7 @@ def _bars_all(t, markets, lane, kind, days):
 
 
 # -- following ------------------------------------------------------------------------------------------------------
-# ---- CSV / PARQUET: ONE FILE PER TABLE PER PERIOD (R749, his word: "industry standard ... top tier architecture") ----
+# ---- CSV / PARQUET: ONE FILE PER TABLE PER PERIOD -------------------------------------------------------------------
 # <out>\<cadence>\<table>\<period>.parquet | .csv.gz
 #   table  = raw (every named series), node (our Bitcoin node), stocks, coins, futures, funding, premium
 #   period = the UTC day on 1min / 5min / 10min / 30min / hour, the month on daily, the year on weekly / monthly /
@@ -729,8 +731,8 @@ def _sync_files(t, a, d0, d1, quiet=False, starts=None):
 def _resume_starts(out):
     """Where a CSV / Parquet folder's resume begins, TABLE BY TABLE -> ({(lane, table): first UTC date}, the newest
     date any table holds), or (None, None) when nothing was downloaded. Each table starts at its own oldest period
-    not final yet, or its newest period when all are final (R749: one open month file made every minute table start
-    at the 1st of the month)."""
+    not final yet, or its newest period when all are final (so one open month file never makes every minute table
+    start at the 1st of the month)."""
     per = {}
     for rel, (taken, _n) in _files_state(out).items():
         lane, table, name = rel.split("/")
@@ -806,7 +808,7 @@ def follow(t, a):
     if a.format in ("csv", "parquet"):
         return _follow_files(t, a)
     os.makedirs(a.out, exist_ok=True)
-    # THE SAME FILES AS THE DOWNLOAD (R746, his word): each lane's bars go to <out>\<cadence>.db, table <layer>_<lane>
+    # THE SAME FILES AS THE DOWNLOAD: each lane's bars go to <out>\<cadence>.db, table <layer>_<lane>
     # (raw_1min in 1min.db ...), so follow carries on from the newest bar a download left; its own records (meta,
     # tick_lag, late_fill) live in <out>\follow.db. --layout one = everything in <out>\tilla.db.
     one = getattr(a, "layout", "split") == "one"
@@ -835,8 +837,8 @@ def follow(t, a):
     print("FOLLOW  plan %s -> %s" % (tier, os.path.abspath(a.out if not one else db_path)))
 
     def put(lane_key, label, series, values, exact=False):
-        # Only the columns given change; the rest of the row stays (R738: a whole-row replace emptied every other
-        # column when a tick or a correction carried part of a row). A tick's empty value never erases a stored one;
+        # Only the columns given change; the rest of the row stays (a tick or a correction that carries part of a
+        # row never empties the other columns). A tick's empty value never erases a stored one;
         # a correction (exact) is written as the API gives it.
         tb, c = lane_key.replace("/", "_"), con(lane_key)
         have = {r[1] for r in c.execute('PRAGMA table_info("%s")' % tb)}
@@ -889,7 +891,7 @@ def follow(t, a):
                     continue
                 lk = "%s/%s" % (layer, lane)
                 last = newest(lk)
-                if last:     # R749: the last 10 bars again - a bar a tick wrote with values still pending (then the
+                if last:     # the last 10 bars again - a bar a tick wrote with values still pending (then the
                     # follow stopped) gets them now; a stored value is never overwritten (put: COALESCE)
                     last = datetime.fromtimestamp(_t(last) - max(10 * STEP[lane], 3600), timezone.utc).strftime(
                         "%Y-%m-%d %H:%M:%S")
@@ -1124,7 +1126,7 @@ def _term():
 def _tick_box(lanes, got, prev, card=None):
     """One tick's answer (/v1/<plan>/tick) -> the box's blocks, whether every owed lane is whole, the raw 1min lag and
     the slowest lag (seconds after each bar's close that it reached you).
-    RAW = THE BASE'S OWN CARD (R749, the tick's `card`): the WHOLE inventory owed at that cadence - every named series,
+    RAW = the WHOLE inventory owed at that cadence - every named series,
     every stock, coin and future - with got, pending, closed (a shut market: US stocks outside their session) and
     missing: the same numbers TILLA's base prints. Without a card (the base down) the named series alone are counted.
     A value pending on its first tick is normal (a venue that publishes a few seconds late): named, never a fault.
@@ -1135,7 +1137,7 @@ def _tick_box(lanes, got, prev, card=None):
         ly, ln = lk.split("/")
         if ly not in ("raw", "node"):
             continue
-        if L.get("bar") and ly == "raw":                 # node bars are released one bar late by design (R274): no lag
+        if L.get("bar") and ly == "raw":                 # node bars are released one bar late by design: no lag
             lags[lk] = got - _t(L["bar"])
         if ly == "node" and not L.get("error") and not L.get("complete"):
             # our node folds BLOCKS: a window in which no block landed has no bar - nothing is owed, not a fault
@@ -1271,9 +1273,226 @@ def demo():
         print("\nstopped.")
 
 
+# ── TILLA SCAN FROM THE COMMAND LINE, IN CI, AND ON A WATCH (FLAGSHIP steps 5 + 6, 12-06) ─────────────────────────
+# The scan runs on TILLA's hosted scanner (the MCP's tilla_scan - the same scanner as the website), called over plain
+# HTTPS with the standard library. A text file (CSV, TSV, JSON, JSONL, and their .gz) is sent as text; Parquet, SQLite
+# and Excel are scanned from a public link (https://...), or in the browser at https://tillacrypto.com. The file is
+# read, checked and deleted at once; only the findings are kept, 1 hour. Free: 5 scans a day; a paid key: unlimited.
+MCP_URL = os.environ.get("TILLA_MCP_URL", "https://mcp.tillacrypto.com/mcp")
+TEXT_EXT = (".csv", ".tsv", ".txt", ".json", ".jsonl", ".ndjson")
+EXIT_PASS, EXIT_FAIL, EXIT_ERROR = 0, 1, 2
+
+
+class ScanError(Exception):
+    pass
+
+
+def _mcp(tool, args, key=None):
+    """One MCP tools/call over HTTPS -> the tool's JSON answer (structuredContent, or its text). Raises ScanError."""
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                       "params": {"name": tool, "arguments": {k: v for k, v in args.items() if v is not None}}}).encode()
+    h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": UA,
+         "MCP-Protocol-Version": "2025-06-18"}
+    if key:
+        h["X-API-Key"] = key
+    try:
+        with urllib.request.urlopen(urllib.request.Request(MCP_URL, data=body, headers=h, method="POST"), timeout=900) as r:
+            raw = r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        raise ScanError("the scanner answered HTTP %s" % e.code)
+    except (urllib.error.URLError, OSError) as e:
+        raise ScanError("could not reach the scanner at %s (%s)" % (MCP_URL, getattr(e, "reason", e)))
+    msg = None
+    for ln in raw.splitlines():                              # an event stream ("data: {...}") or one JSON body
+        ln = ln[5:].strip() if ln.startswith("data:") else ln.strip()
+        if ln.startswith("{"):
+            try:
+                msg = json.loads(ln)
+            except ValueError:
+                continue
+    if not msg:
+        raise ScanError("the scanner gave no answer")
+    if msg.get("error"):
+        raise ScanError(str(msg["error"].get("message") or msg["error"]))
+    res = msg.get("result") or {}
+    text = "".join(c.get("text", "") for c in res.get("content") or [] if isinstance(c, dict))
+    out = res.get("structuredContent")
+    if out is None:
+        try:
+            out = json.loads(text)
+        except ValueError:
+            out = {"error": "scan_failed", "message": text[:300]}
+    if res.get("isError") or (isinstance(out, dict) and out.get("error") and not out.get("scan_id")):
+        try:
+            e = json.loads(text)
+        except ValueError:
+            e = out if isinstance(out, dict) else {}
+        raise ScanError((e.get("message") or e.get("error") or text[:300]) if isinstance(e, dict) else text[:300])
+    return out
+
+
+def _scan_source(src):
+    """A local text file -> {'data', 'filename'}; a link -> {'url', 'filename'}."""
+    if src.startswith(("http://", "https://")):
+        return {"url": src, "filename": os.path.basename(urllib.parse.urlsplit(src).path) or None}
+    if not os.path.isfile(src):
+        raise ScanError("no such file: %s" % src)
+    name = os.path.basename(src)
+    low = name.lower()
+    gz = low.endswith(".gz")
+    if not (low[:-3] if gz else low).endswith(TEXT_EXT):
+        raise ScanError("%s is a binary format: scan it from a public link (tilla.py scan https://...), or drop it "
+                        "on TILLA Scan at https://tillacrypto.com (it never leaves your browser there)" % name)
+    raw = open(src, "rb").read()
+    if gz:
+        raw = gzip.decompress(raw)
+        name = name[:-3]
+    return {"data": raw.decode("utf-8", "replace"), "filename": name}
+
+
+def _all_findings(scan_id, total):
+    out, off = [], 0
+    while off is not None and off < max(total, 1) and len(out) < 5000:
+        r = _mcp("tilla_scan_findings", {"scan_id": scan_id, "offset": off, "limit": 200})
+        out += r.get("findings") or []
+        off = r.get("next_offset")
+    return out
+
+
+def _rules(a):
+    mf = a.max_faults if a.max_faults is not None else (None if a.fail_on == "none" else 0)
+    ml = a.max_looks if a.max_looks is not None else (0 if a.fail_on == "look" else None)
+    return mf, ml, a.min_health
+
+
+def _judge(r, mf, ml, mh):
+    """The verdict on the client side too, so it holds whatever the server version: PASS / FAIL and each rule."""
+    rules = []
+    if mf is not None:
+        rules.append({"rule": "faults <= %d" % mf, "pass": (r.get("faults") or 0) <= mf, "value": r.get("faults")})
+    if ml is not None:
+        rules.append({"rule": "to look at <= %d" % ml, "pass": (r.get("looks") or 0) <= ml, "value": r.get("looks")})
+    if mh is not None:
+        h = r.get("health_pct", r.get("health"))
+        rules.append({"rule": "health >= %s%%" % mh, "pass": h is not None and h >= mh, "value": h})
+    ok = all(x["pass"] for x in rules)
+    return {"verdict": "PASS" if ok else "FAIL", "pass": ok, "rules": rules}
+
+
+def scan(t, a):
+    """tilla.py scan FILE|URL - one scan, a verdict, an exit code a pipeline acts on: 0 PASS, 1 FAIL, 2 error."""
+    if not a.words:
+        print("usage: python tilla.py scan <file or https link> [--fail-on fault|look|none] [--max-faults N] "
+              "[--max-looks N] [--min-health 99.5] [--report scan.json]", file=sys.stderr)
+        return EXIT_ERROR
+    src = a.words[0]
+    try:
+        args = _scan_source(src)
+        r = _mcp("tilla_scan", dict(args, api_key=t.key or None), t.key or None)
+        sid = r.get("scan_id")
+        fs = _all_findings(sid, (r.get("faults") or 0) + (r.get("looks") or 0)) if sid else (r.get("findings") or [])
+    except ScanError as e:
+        print("TILLA Scan: ERROR - %s" % e, file=sys.stderr)
+        return EXIT_ERROR
+    v = _judge(r, *_rules(a))
+    h = r.get("health_pct", r.get("health"))
+    print("TILLA Scan: %s - %s: %s rows, %s faults, %s to look at, health %s%% (rules: %s)" % (
+        v["verdict"], os.path.basename(src), r.get("rows"), r.get("faults"), r.get("looks"),
+        "?" if h is None else round(h, 3), ", ".join(x["rule"] for x in v["rules"]) or "none"))
+    for f in fs[:a.show]:
+        rows = f.get("rows") or f.get("first_rows") or []
+        print("  %-5s %s | %s | %s%s" % (f.get("level"), f.get("table") or "", f.get("check") or f.get("problem"),
+                                         f.get("column") or "", (" | rows " + ", ".join(map(str, rows[:8]))) if rows else ""))
+    if len(fs) > a.show:
+        print("  ... %d more (--show N, or --report file.json for all)" % (len(fs) - a.show))
+    if a.report:
+        json.dump({"file": src, "scan_id": sid, "verdict": v, "result": {k: r.get(k) for k in
+                   ("rows", "cells", "faults", "looks", "health_pct", "health")}, "findings": fs},
+                  open(a.report, "w", encoding="utf-8"), indent=2, default=str)
+    return EXIT_PASS if v["pass"] else EXIT_FAIL
+
+
+def _fkey(f):
+    return "|".join(str(f.get(k) or "") for k in ("level", "table", "column")) + "|" + str(f.get("check") or f.get("problem") or "")
+
+
+def _every(s):
+    s = (s or "1h").strip().lower()
+    n, u = (int(s[:-1]), s[-1]) if s[-1] in "smhd" else (int(s), "s")
+    return n * {"s": 1, "m": 60, "h": 3600, "d": 86400}[u]
+
+
+def watch(t, a):
+    """tilla.py watch FILE|URL --every 1h - scans each new version and prints only what CHANGED since the last scan:
+    new findings (with their rows), findings gone, the verdict if it flipped. --once: one comparison, then exit
+    (0 = nothing new, 1 = new faults or the verdict fell to FAIL, 2 = error) - for cron or a CI schedule. The last
+    scan is kept in --state (default <file>.tillawatch.json), never the data itself."""
+    if not a.words:
+        print("usage: python tilla.py watch <file or https link> [--every 1h] [--once] [--state file]", file=sys.stderr)
+        return EXIT_ERROR
+    src = a.words[0]
+    state = a.state or (os.path.basename(urllib.parse.urlsplit(src).path or "scan") + ".tillawatch.json")
+    mf, ml, mh = _rules(a)
+    while True:
+        try:
+            prev = json.load(open(state, encoding="utf-8"))
+        except (OSError, ValueError):
+            prev = None
+        sig = None
+        if not src.startswith(("http://", "https://")) and os.path.isfile(src):
+            import hashlib
+            sig = hashlib.sha256(open(src, "rb").read()).hexdigest()
+        code = EXIT_PASS
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        if prev and sig and prev.get("sha256") == sig:
+            print("%s  unchanged since %s (same file) - not scanned" % (stamp, prev.get("at")))
+        else:
+            try:
+                r = _mcp("tilla_scan", dict(_scan_source(src), api_key=t.key or None), t.key or None)
+                fs = _all_findings(r.get("scan_id"), (r.get("faults") or 0) + (r.get("looks") or 0))
+            except ScanError as e:
+                print("%s  ERROR - %s" % (stamp, e), file=sys.stderr)
+                code = EXIT_ERROR
+            else:
+                v = _judge(r, mf, ml, mh)
+                now = {_fkey(f): f for f in fs}
+                old = {k: None for k in (prev or {}).get("findings", [])}
+                new = [now[k] for k in now if k not in old]
+                gone = [k for k in old if k not in now]
+                pv = (prev or {}).get("verdict")
+                if prev is None:
+                    print("%s  first scan: %s - %s faults, %s to look at" % (stamp, v["verdict"], r.get("faults"), r.get("looks")))
+                elif not new and not gone and pv == v["verdict"]:
+                    print("%s  no change (%s, %s faults)" % (stamp, v["verdict"], r.get("faults")))
+                else:
+                    print("%s  CHANGED: %s -> %s, %d new finding(s), %d gone" % (stamp, pv, v["verdict"], len(new), len(gone)))
+                    for f in new[:a.show]:
+                        rows = f.get("rows") or f.get("first_rows") or []
+                        print("  NEW   %-5s %s | %s | %s%s" % (f.get("level"), f.get("table") or "", f.get("check") or f.get("problem"),
+                                                         f.get("column") or "", (" | rows " + ", ".join(map(str, rows[:8]))) if rows else ""))
+                    for k in gone[:a.show]:
+                        print("  GONE  %s" % k.replace("|", " | "))
+                if prev is not None and (any(f.get("level") == "FAULT" for f in new) or (pv == "PASS" and not v["pass"])):
+                    code = EXIT_FAIL
+                json.dump({"src": src, "sha256": sig, "at": stamp, "verdict": v["verdict"], "faults": r.get("faults"),
+                           "looks": r.get("looks"), "findings": sorted(now)}, open(state, "w", encoding="utf-8"), indent=1)
+        if a.once:
+            return code
+        time.sleep(_every(a.every))
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=("plan", "download", "follow", "dashboard", "search", "coverage"))
+    ap.add_argument("cmd", choices=("plan", "download", "follow", "dashboard", "search", "coverage", "scan", "watch"))
+    ap.add_argument("--fail-on", choices=("fault", "look", "none"), default="fault",
+                    help="scan / watch: FAIL (exit 1) on any fault (default), on any fault or look, or never")
+    ap.add_argument("--max-faults", type=int, help="scan / watch: FAIL above this many faults")
+    ap.add_argument("--max-looks", type=int, help="scan / watch: FAIL above this many looks")
+    ap.add_argument("--min-health", type=float, help="scan / watch: FAIL below this health %% (e.g. 99.5)")
+    ap.add_argument("--report", help="scan: write the verdict and every finding to this JSON file")
+    ap.add_argument("--show", type=int, default=20, help="scan / watch: findings printed (default 20)")
+    ap.add_argument("--every", default="1h", help="watch: how often (30m, 1h, 1d)")
+    ap.add_argument("--state", help="watch: where the last scan is kept (default <file>.tillawatch.json)")
     ap.add_argument("--keep", help="dashboard: keep every bar in this one SQLite file (= follow --layout one)")
     ap.add_argument("--once", action="store_true", help="follow: resume to now, then stop (no ticking)")
     ap.add_argument("words", nargs="*")
@@ -1300,6 +1519,13 @@ def main(argv=None):
         a.days = "%s..%s" % (a.start or a.end, a.end or datetime.now(timezone.utc).strftime("%Y-%m-%d"))
     _LAYOUT[0] = a.layout
     t = Tilla(a.key)
+    if a.cmd == "scan":
+        sys.exit(scan(t, a))
+    if a.cmd == "watch":
+        try:
+            sys.exit(watch(t, a))
+        except KeyboardInterrupt:
+            sys.exit(EXIT_PASS)
     if a.cmd == "dashboard":                                 # the same box as follow, into the same files
         if not t.key:
             return demo()
