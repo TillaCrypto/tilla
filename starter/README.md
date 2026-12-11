@@ -46,7 +46,7 @@ Every plan holds every datapoint. The plan decides how far back you can read.
 | Pro | $199 / month | 3 years | 300 a minute, 2,000,000 a day | download files, bulk export, commercial use, unlimited TILLA Scan |
 | Max | $349 / month | 6 years - the whole set since 2020-11-27 | no limit | everything in Pro |
 
-Stock 1-minute and hourly bars are IEX; stock daily bars are SIP (every exchange). Each series starts at its own
+Stock daily bars cover every US exchange; 1-minute and hourly stock bars come from one exchange. Each series starts at its own
 first bar.
 
 Upgrade or manage your plan at https://tillacrypto.com (Data API).
