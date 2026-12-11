@@ -244,8 +244,8 @@ def tilla_about() -> dict:
         "what": "The sources' own values - 12,927 US stocks and ETFs, 524 coins, 78 coin futures, 68 FX pairs, "
                 "indices, commodities, rates, macro and spot ETF flows - and blocks from our own Bitcoin node. Every value sits on a UTC bar: intraday "
                 "labelled by its close (bar T covers (T-1, T]), daily and slower by the date of the day or period it "
-                "covers (the per-coin daily table is still labelled by its close, being moved). Stock 1-minute and "
-                "hourly bars are IEX, stock daily bars SIP; index and commodity columns track their US ETFs.",
+                "covers (the per-coin daily table is still labelled by its close, being moved). Stock daily bars "
+                "cover every US exchange, 1-minute and hourly bars one exchange; index and commodity columns track their US ETFs.",
         "covers": ["crypto spot and derivatives (funding, open interest, long/short, premium index)",
                    "equities and ETFs", "FX", "commodity and index proxies", "rates and macro",
                    "sentiment and flows", "our own Bitcoin node (every plan)"],
@@ -1050,7 +1050,7 @@ PARAM_DOC = {
     "lanes": "Comma-separated lanes to include (e.g. '1min,hour'). Default: every lane that closed at that boundary.",
     "since": "UTC 'YYYY-MM-DD HH:MM:SS': every repaired value after this moment. Pass the answer's `until` next time.",
     "q": "What to find: a symbol, a name or a word - 'btc', 'AAPL', 'yield', 'etf', 'cpi'.",
-    "kind": "The per-symbol table: stocks (US stocks and ETFs), coins (Binance spot), futures (open interest, "
+    "kind": "The per-symbol table: stocks (US stocks and ETFs), coins (spot), futures (open interest, "
             "long/short, taker flow), funding or premium.",
     "fmt": "The file format: csv, ndjson or parquet. Default csv.",
     "format": "Same as fmt (csv, ndjson or parquet).",
